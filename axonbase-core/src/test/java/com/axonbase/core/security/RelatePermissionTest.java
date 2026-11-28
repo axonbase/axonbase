@@ -95,6 +95,27 @@ class RelatePermissionTest {
     }
 
     @Test
+    @DisplayName("um id ou um tipo de aresta com | não forja uma aresta da tabela protegida")
+    void semArestaForjada() {
+        Datastore ds = ds("CREATE grupo:aberto CONTENT {nome: 'aberto'}", "CREATE doc:a CONTENT {texto: 'S-DOC'}",
+            "DEFINE TABLE doc SCHEMALESS PERMISSIONS FOR select WHERE ->visivel->grupo.nome = 'aberto'",
+            "DEFINE TABLE visivel SCHEMALESS PERMISSIONS FOR create WHERE false");
+
+        for (String forged : new String[] {
+            // o resto do id vira o tipo da aresta de quem tem o id mais curto
+            "RELATE doc:'a|visivel'->grupo->saberto:1",
+            // o tipo da aresta carrega o destino
+            "RELATE doc:a->`visivel|grupo|saberto`->pessoa:ana",
+        }) {
+            assertThrows(AxonError.class, () -> ds.execute(forged, ana(), null), forged);
+            assertEquals(0, ds.execute("SELECT * FROM doc", ana(), null).asArray().size(), forged);
+        }
+        // o destino com | também corromperia o espelho da aresta
+        assertThrows(AxonError.class,
+            () -> ds.execute("RELATE pessoa:ana->segue->pessoa:'x|y'", ana(), null));
+    }
+
+    @Test
     @DisplayName("a condição enxerga as pontas: cada um só cria arestas que saem de si")
     void condicaoSobreAsPontas() {
         Datastore ds = ds("DEFINE TABLE segue SCHEMALESS PERMISSIONS FOR create WHERE in = $auth.id");
