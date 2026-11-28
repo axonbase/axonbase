@@ -193,11 +193,12 @@ public final class ColumnarIndex {
      */
     public static String columnKey(String ns, String db, String table, String index,
                                     String column, AxonValue value, RecordId rid) {
-        String prefix = columnPrefix(ns, db, table, index, column);
+        // em bytes: um nome acentuado ocupa mais bytes do que letras
+        byte[] prefix = columnPrefix(ns, db, table, index, column).getBytes(StandardCharsets.UTF_8);
         byte[] encoded = encodeSortable(value);
         byte[] rowBytes = rid.key().keyString().getBytes(StandardCharsets.UTF_8);
-        ByteBuffer buf = ByteBuffer.allocate(prefix.length() + encoded.length + rowBytes.length);
-        buf.put(prefix.getBytes(StandardCharsets.UTF_8));
+        ByteBuffer buf = ByteBuffer.allocate(prefix.length + encoded.length + rowBytes.length);
+        buf.put(prefix);
         buf.put(encoded);
         buf.put(rowBytes);
         return new String(buf.array(), StandardCharsets.UTF_8);
