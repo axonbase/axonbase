@@ -41,7 +41,8 @@ final class TableStats {
         }
         String prefix = null;
         for (Catalog.IndexDef i : table.indexes().values()) {
-            if (i.columnar() && !i.columns().isEmpty()) {
+            // um índice em construção só tem parte das linhas
+            if (i.columnar() && i.ready() && !i.columns().isEmpty()) {
                 prefix = com.axonbase.core.storage.ColumnarIndex.columnPrefix(
                     db.ns(), db.db(), table.name(), i.name(), i.columns().get(0));
                 break;

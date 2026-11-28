@@ -16,8 +16,7 @@ import java.util.List;
  * <pre>
  *   CI|{ns}|{db}|{table}|{index}|{column}|{typeByte}{encodedData}{rowKey}
  * </pre>
- * Cada tipo de valor ten un tamaño fixo ou un prefixo de lonxitude, o que
- * fai o formato autodelimitante sen necesidade de separadores adicionais.
+ * A chave serve só para ordenar e achar entradas: ela não é decodificada (ver {@link #columnKey}).
  */
 public final class ColumnarIndex {
 
@@ -118,6 +117,64 @@ public final class ColumnarIndex {
         }
     }
 
+    // ---- igualdade ----
+
+    /**
+     * Começos de chave onde pode haver uma linha com {@code coluna = wanted}: o do próprio valor e, porque o motor
+     * compara número com texto numérico pelo valor, o de todos os textos (para um número) ou o do número (para um
+     * texto numérico). Cada começo alcança também outros valores (ver {@link #columnKey}).
+     */
+    public static List<String> equalityPrefixes(String ns, String db, String table, String index, String column,
+                                                AxonValue wanted) {
+        List<String> prefixes = new ArrayList<>(2);
+        prefixes.add(valuePrefix(ns, db, table, index, column, wanted));
+        if (wanted.isNumber()) {
+            prefixes.add(columnPrefix(ns, db, table, index, column) + (char) TYPE_STRING);
+        } else if (wanted.isString()) {
+            java.math.BigDecimal number = asNumber(wanted);
+            if (number != null) {
+                prefixes.add(valuePrefix(ns, db, table, index, column, AxonValue.num(number)));
+            }
+        }
+        return prefixes;
+    }
+
+    /** A chave de um valor sem a parte da linha: a de uma linha de texto vazio, menos a marca de texto. */
+    private static String valuePrefix(String ns, String db, String table, String index, String column,
+                                      AxonValue value) {
+        String key = columnKey(ns, db, table, index, column, value, new RecordId(table, AxonValue.str("")));
+        return key.substring(0, key.length() - 1);
+    }
+
+    /**
+     * {@code true} só quando a linha da entrada com certeza não passa em {@code coluna = wanted}: dois textos
+     * diferentes, ou números (ou textos numéricos) de valor diferente. Nos demais casos quem decide é o WHERE, sobre
+     * o registro.
+     */
+    public static boolean certainlyDiffers(AxonValue stored, AxonValue wanted) {
+        if (stored.isString() && wanted.isString()) {
+            return !stored.asString().equals(wanted.asString());
+        }
+        if (!(stored.isNumber() || stored.isString()) || !(wanted.isNumber() || wanted.isString())) {
+            return false;
+        }
+        java.math.BigDecimal left = asNumber(stored);
+        java.math.BigDecimal right = asNumber(wanted);
+        return left == null || right == null || left.compareTo(right) != 0;
+    }
+
+    /** O número que um valor numérico ou textual representa na comparação do motor, ou {@code null}. */
+    private static java.math.BigDecimal asNumber(AxonValue value) {
+        if (value.isNumber()) {
+            return value.asDecimal();
+        }
+        try {
+            return new java.math.BigDecimal(value.asString());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     // ---- key construction ----
 
     /** Prefixo para varrer toda a columna: {@code CI|{ns}|{db}|{table}|{index}|{column}|}. */
@@ -130,6 +187,9 @@ public final class ColumnarIndex {
      * <pre>
      *   {prefix}{typeByte}{encodedData}{rowKey}
      * </pre>
+     *
+     * <p>Os bytes são lidos como UTF-8, o que perde informação: valores diferentes podem dar o mesmo começo de
+     * chave. Da chave não se tira nem o valor nem a linha; os dois estão em {@link #entryValue}.</p>
      */
     public static String columnKey(String ns, String db, String table, String index,
                                     String column, AxonValue value, RecordId rid) {
@@ -141,43 +201,6 @@ public final class ColumnarIndex {
         buf.put(encoded);
         buf.put(rowBytes);
         return new String(buf.array(), StandardCharsets.UTF_8);
-    }
-
-    /**
-     * Extrae a clave de fila (rowKey) a partir dunha clave completa do índice colunar.
-     * A clave rowKey comeza despois dos datos codificados do valor.
-     */
-    public static String extractRowKey(byte[] fullKeyBytes, int prefixLen, int encodedLen) {
-        return new String(fullKeyBytes, prefixLen + encodedLen,
-            fullKeyBytes.length - prefixLen - encodedLen, StandardCharsets.UTF_8);
-    }
-
-    public static String extractRowKey(String fullKey, int prefixLen, int encodedLen) {
-        return fullKey.substring(prefixLen + encodedLen);
-    }
-
-    /** Decodifica a lonxitude dos datos codificados a partir do primeiro byte (tipo). */
-    public static int encodedDataLength(byte[] key, int offset) {
-        if (offset >= key.length) return 0;
-        byte type = key[offset];
-        return switch (type) {
-            case TYPE_NULL -> 1;
-            case TYPE_BOOL -> 2;
-            case TYPE_LONG -> 9;
-            case TYPE_DOUBLE -> 9;
-            case TYPE_STRING -> {
-                if (offset + 3 > key.length) yield 0;
-                int strLen = ((key[offset + 1] & 0xFF) << 8) | (key[offset + 2] & 0xFF);
-                yield 3 + strLen;
-            }
-            case TYPE_ARRAY, TYPE_OBJECT -> {
-                if (offset + 5 > key.length) yield 0;
-                int dataLen = ((key[offset + 1] & 0xFF) << 24) | ((key[offset + 2] & 0xFF) << 16)
-                    | ((key[offset + 3] & 0xFF) << 8) | (key[offset + 4] & 0xFF);
-                yield 5 + dataLen;
-            }
-            default -> 0;
-        };
     }
 
     // ---- sortable encoding ----
@@ -254,75 +277,5 @@ public final class ColumnarIndex {
             .putInt(json.length)
             .put(json)
             .array();
-    }
-
-    // ---- rowKey extraction helpers for query ----
-
-    /**
-     * Dado unha lista de claves do índice colunar, extrae os rowKey.
-     * @param keys claves completas do índice
-     * @param prefixLen lonxitude do prefixo da columna (antes do tipo)
-     * @return lista de rowKeys (strings)
-     */
-    public static List<String> rowKeysFrom(List<String> keys, int prefixLen) {
-        List<String> rowKeys = new ArrayList<>(keys.size());
-        for (String key : keys) {
-            byte[] keyBytes = key.getBytes(StandardCharsets.UTF_8);
-            int encodedLen = encodedDataLength(keyBytes, prefixLen);
-            rowKeys.add(extractRowKey(key, prefixLen, encodedLen));
-        }
-        return rowKeys;
-    }
-
-    /**
-     * Extrae o valor codificado en forma lexible (para agregación).
-     * @param key clave completa do índice
-     * @param prefixLen lonxitude do prefixo da columna
-     * @return o valor como AxonValue, ou null se non é decodificable
-     */
-    public static AxonValue decodeValue(String key, int prefixLen) {
-        byte[] keyBytes = key.getBytes(StandardCharsets.UTF_8);
-        if (prefixLen >= keyBytes.length) return null;
-        byte type = keyBytes[prefixLen];
-        int offset = prefixLen + 1;
-        return switch (type) {
-            case TYPE_NULL -> AxonValue.nul();
-            case TYPE_BOOL -> {
-                if (offset >= keyBytes.length) yield null;
-                yield AxonValue.bool(keyBytes[offset] != 0);
-            }
-            case TYPE_LONG -> {
-                if (offset + 8 > keyBytes.length) yield null;
-                long raw = 0;
-                for (int i = 0; i < 8; i++) {
-                    raw = (raw << 8) | (keyBytes[offset + i] & 0xFF);
-                }
-                long val = raw ^ Long.MIN_VALUE;
-                yield AxonValue.num(val);
-            }
-            case TYPE_DOUBLE -> {
-                if (offset + 8 > keyBytes.length) yield null;
-                long bits = 0;
-                for (int i = 0; i < 8; i++) {
-                    bits = (bits << 8) | (keyBytes[offset + i] & 0xFF);
-                }
-                yield AxonValue.num(java.math.BigDecimal.valueOf(Double.longBitsToDouble(bits)));
-            }
-            case TYPE_STRING -> {
-                if (offset + 2 > keyBytes.length) yield null;
-                int strLen = ((keyBytes[offset] & 0xFF) << 8) | (keyBytes[offset + 1] & 0xFF);
-                if (offset + 2 + strLen > keyBytes.length) yield null;
-                yield AxonValue.str(new String(keyBytes, offset + 2, strLen, StandardCharsets.UTF_8));
-            }
-            case TYPE_ARRAY, TYPE_OBJECT -> {
-                if (offset + 4 > keyBytes.length) yield null;
-                int dataLen = ((keyBytes[offset] & 0xFF) << 24) | ((keyBytes[offset + 1] & 0xFF) << 16)
-                    | ((keyBytes[offset + 2] & 0xFF) << 8) | (keyBytes[offset + 3] & 0xFF);
-                if (offset + 4 + dataLen > keyBytes.length) yield null;
-                byte[] json = java.util.Arrays.copyOfRange(keyBytes, offset + 4, offset + 4 + dataLen);
-                yield com.axonbase.value.AxonJson.decode(json);
-            }
-            default -> null;
-        };
     }
 }

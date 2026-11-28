@@ -4482,7 +4482,7 @@ return score;
             case PS_GEO, PS_GEO_KNN -> geoSourceDocs(db, sel, () -> fullScanDocs(db, sel));
             case PS_VECTOR -> vectorSourceDocs(db, sel, () -> fullScanDocs(db, sel));
             case PS_HYBRID -> hybridSourceDocs(db, sel, hybridSearch(sel));
-            case PS_COLUMNAR -> columnarSourceDocs(db, sel);
+            case PS_COLUMNAR -> columnarSourceDocs(db, sel, () -> fullScanDocs(db, sel));
             default -> fullScanDocs(db, sel);
         };
         return docs.size();
@@ -5142,6 +5142,8 @@ return score;
         try {
             if (previous != null && (previous.search() || previous.geo() || previous.columnar() || previous.vector()
                 || (previous.unique() && !sameUnique))) {
+                // a consulta não espera o indexLock: o índice antigo deixa de atendê-la antes de perder entradas
+                previous.markBuilding();
                 purgeIndexEntries(db, di.table(), previous);
             }
             records(db).put(marker, new byte[]{1});
@@ -8434,7 +8436,8 @@ return score;
         Catalog.TableDef def = db.catalog().table(table);
         if (def == null) return null;
         for (Catalog.IndexDef idx : def.indexes().values()) {
-            if (!idx.columnar()) continue;
+            // em construção, o índice só tem parte das linhas
+            if (!idx.columnar() || !idx.ready()) continue;
             if (sel.cond() instanceof Expr.Binary eq && eq.op() == Expr.BinaryOp.EQ
                 && eq.left() instanceof Expr.Ident && idx.columns().contains(((Expr.Ident) eq.left()).name())) {
                 return idx;
@@ -8585,10 +8588,6 @@ return score;
         aggregation.accept(doc);
     }
 
-    private List<Document> columnarSourceDocs(Database db, Statement.Select sel) {
-        return columnarSourceDocs(db, sel, List::of);
-    }
-
     private List<Document> columnarSourceDocs(Database db, Statement.Select sel, java.util.function.Supplier<List<Document>> fallback) {
         return columnarSourceDocs(db, sel, null, fallback);
     }
@@ -8609,24 +8608,28 @@ return score;
             && eq.right() instanceof Expr.Literal lit) {
             String col = field.name();
             AxonValue value = lit.value();
-            String prefix = com.axonbase.core.storage.ColumnarIndex.columnPrefix(
-                db.ns(), db.db(), table, index.name(), col);
-            String exactPrefix = com.axonbase.core.storage.ColumnarIndex.columnKey(
-                db.ns(), db.db(), table, index.name(), col, value,
-                new RecordId(table, com.axonbase.value.AxonValue.str("")));
-            exactPrefix = exactPrefix.substring(0, exactPrefix.length() - 1);
-            int prefixLen = prefix.length();
             List<Document> docs = new ArrayList<>();
-            int[] candidates = {0};
-            records(db).scanPrefix(exactPrefix, key -> {
-                byte[] keyBytes = key.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                int encodedLen = com.axonbase.core.storage.ColumnarIndex.encodedDataLength(keyBytes, prefixLen);
-                String rowKey = com.axonbase.core.storage.ColumnarIndex.extractRowKey(key, prefixLen, encodedLen);
-                Document doc = loadDoc(db, new RecordId(table, parseKey(rowKey)));
+            boolean[] found = {false};
+            boolean[] unreadable = {false};
+            boolean[] full = {false};
+            // a chave é texto montado a partir de bytes, com perda: o prefixo alcança também outros valores, e dela
+            // não se tira a linha. A linha e o valor vêm do conteúdo da entrada, gravado sem perda
+            java.util.function.BiPredicate<String, byte[]> visit = (key, bytes) -> {
+                QueryContext.checkCancelled();
+                com.axonbase.core.storage.ColumnarIndex.Entry entry =
+                    com.axonbase.core.storage.ColumnarIndex.decodeEntry(bytes);
+                if (entry == null) {
+                    unreadable[0] = true;
+                    return false;
+                }
+                if (com.axonbase.core.storage.ColumnarIndex.certainlyDiffers(entry.value(), value)) {
+                    return true;
+                }
+                Document doc = loadDoc(db, new RecordId(table, parseKey(entry.rowKey())));
                 if (doc == null) {
                     return true;
                 }
-                candidates[0]++;
+                found[0] = true;
                 if (window == null) {
                     docs.add(doc);
                     return true;
@@ -8634,10 +8637,19 @@ return score;
                 if (window.accepts().test(doc)) {
                     docs.add(doc);
                 }
-                return docs.size() < window.wanted();
-            });
-            // sem nenhuma entrada no índice a consulta cai na varredura; entradas que o WHERE descarta valem como resposta vazia
-            return candidates[0] == 0 ? fallback.get() : docs;
+                full[0] = docs.size() >= window.wanted();
+                return !full[0];
+            };
+            for (String start : com.axonbase.core.storage.ColumnarIndex.equalityPrefixes(
+                    db.ns(), db.db(), table, index.name(), col, value)) {
+                records(db).scanEntries(start, visit);
+                if (full[0] || unreadable[0]) {
+                    break;
+                }
+            }
+            // vale a varredura quando nenhuma linha tem o valor no índice ou há entrada sem conteúdo (índice criado
+            // antes da 0.7.0); linhas que o WHERE descarta valem como resposta vazia
+            return unreadable[0] || !found[0] ? fallback.get() : docs;
         }
 
         return fallback.get();
