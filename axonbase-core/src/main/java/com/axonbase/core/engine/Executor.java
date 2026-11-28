@@ -2443,10 +2443,7 @@ public final class Executor {
                 applySearchScores(sel, docs);
             }
             if (sel.from() != null) {
-                String named = tableName(sel.from());
-                // FROM $id ou FROM [ids] não nomeia a tabela: vale a de cada registro lido, salvo dentro de uma política
-                boolean perRecord = named.isEmpty() && INSIDE_POLICY.get() == null;
-                docs.removeIf(doc -> !allowed(doc, perRecord ? doc.id().table() : named, "select"));
+                removeDenied(docs, sel.from());
             }
         }
         boolean joined = !sel.joins().isEmpty();
@@ -2588,6 +2585,14 @@ public final class Executor {
             rows.add(ShardPartial.row(d.id().key().keyString(), keys, row));
         }
         return ShardPartial.rows(rows);
+    }
+
+    /** Retira as linhas de uma fonte do FROM ou de um JOIN que a condição de leitura de PERMISSIONS nega. */
+    private void removeDenied(List<Document> docs, Expr source) {
+        String named = tableName(source);
+        // $id ou [ids] não nomeia a tabela: vale a de cada registro lido, salvo dentro de uma política
+        boolean perRecord = named.isEmpty() && INSIDE_POLICY.get() == null;
+        docs.removeIf(doc -> !allowed(doc, perRecord ? doc.id().table() : named, "select"));
     }
 
     private boolean masksColumns() {
@@ -3055,6 +3060,11 @@ public final class Executor {
         String innerKey = lastFieldName(join.right());
         List<Document> inner = new ArrayList<>(dbDocs(db, join.source()));
         applyDataRulesFilter(inner);
+        // numa política a tabela ligada é lida como ela é, como nas ligações: sem isso uma condição que cruze a própria
+        // tabela entraria em recursão
+        if (INSIDE_POLICY.get() == null) {
+            removeDenied(inner, join.source());
+        }
         boolean masking = masksColumns();
         List<Document> out = new ArrayList<>();
         for (Document lo : outer) {
