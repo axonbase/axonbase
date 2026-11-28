@@ -1,9 +1,10 @@
 # Notas da versão 1.0.1 (rascunho)
 
-A 1.0.1 corrige três problemas da 1.0.0:
+A 1.0.1 corrige quatro problemas da 1.0.0:
 
 - caminhos em que a condição de leitura de `PERMISSIONS` não era aplicada [na 1.0.0](notas-1.0.0.md#limitações-de-segurança-conhecidas): a leitura por id, o `FETCH`, a leitura de um registro ligado, o `LIVE SELECT` e o `JOIN`;
 - uma falha de escrita que não constava nas notas da 1.0.0: `UPDATE`, `UPSERT` e `DELETE` [sobre uma variável](#escrita-sobre-uma-variável) ignoravam as `PERMISSIONS`;
+- outra falha de escrita fora daquelas notas: [`RELATE` e `UNRELATE`](#arestas-relate-e-unrelate) ignoravam as `PERMISSIONS` da tabela da aresta;
 - resultados errados ou incompletos em consultas e escritas que usam [índice `COLUMNAR`](#índice-columnar).
 
 **As correções de permissões mudam o resultado de comandos que funcionavam.** Leia as [mudanças de comportamento](#mudanças-de-comportamento) antes de atualizar. O formato gravado em disco não muda, e nenhum índice precisa ser reconstruído para os resultados voltarem a ficar certos.
@@ -18,6 +19,22 @@ Na 1.0.0, quando o alvo da escrita era uma variável que guarda um record id (`L
 As Data Rules já valiam nesse caminho. A variável pode vir de um `LET` ou das variáveis enviadas na requisição.
 
 **Confira os dados.** A atualização não revê o que foi gravado antes dela. Se `PERMISSIONS` ou `ASSERT` protegem uma tabela que usuários com papel de escrita alcançam, procure registros alterados indevidamente ou fora das definições de campo. A auditoria, quando ligada, mostra quem gravou.
+
+## Arestas: RELATE e UNRELATE
+
+Na 1.0.0, quem tinha papel de escrita criava e apagava arestas mesmo que a tabela da aresta negasse. Quando uma condição de leitura percorria o grafo, bastava criar a aresta para ler o registro negado. Agora as `PERMISSIONS` da tabela da aresta valem:
+
+| Comando | Condição conferida | Quando ela nega |
+|---|---|---|
+| `RELATE` que cria uma aresta | `FOR create`, sobre o que seria gravado | O comando falha com `permission denied` |
+| `RELATE` sobre uma aresta que já existe | `FOR update`, sobre a aresta como está | O comando falha com `permission denied` |
+| `UNRELATE` | `FOR delete`, sobre cada aresta | A aresta fica e não aparece na resposta, sem erro |
+
+A condição enxerga `in` (o registro de onde a seta sai), `out` (o registro aonde ela chega) e as propriedades da aresta. Para que cada usuário só crie arestas a partir de si: `DEFINE TABLE segue SCHEMALESS PERMISSIONS FOR create WHERE in = $auth.id`.
+
+O `RELATE` também passa a recusar o caractere `|` no tipo da aresta, no nome das tabelas e no id dos registros ligados. O motor usa esse caractere para separar as partes da chave da aresta, e um id como `doc:'a|visivel'` criava uma aresta que era lida como sendo da tabela `visivel`, contornando as `PERMISSIONS` dela. Uma aresta com `|` já era lida errado em pelo menos um dos sentidos.
+
+**Confira as arestas gravadas.** A atualização não apaga nem revê arestas criadas antes dela, inclusive as que contornem uma permissão. Revise as arestas das tabelas que suas condições de leitura percorrem.
 
 ## Leitura
 
@@ -41,6 +58,14 @@ No `LIVE SELECT`, um `$parâmetro` do filtro ou das colunas passa a vir de quem 
 
 - **Um registro negado fica como está**, e o comando devolve uma lista vazia, sem erro. Um `UPSERT` sobre o id escrito por extenso continua devolvendo `permission denied`.
 - **Um `UPDATE` que gravava valores fora das definições de campo passa a falhar**, e os campos com `DEFAULT` que estavam ausentes passam a ser preenchidos.
+
+### Quem usa RELATE e UNRELATE
+
+- **Só muda para tabelas de aresta que declaram `FOR create`, `FOR update` ou `FOR delete`** (inclusive com `PERMISSIONS NONE`, que nega os três), e para comandos com `|`.
+- **A condição vale para todas as sessões**, como nas demais escritas, inclusive root e o modo embutido. Uma condição com `$auth` ou `$token` nega a sessão que não tem esse dado.
+- **Apagar um registro continua removendo as arestas dele,** mesmo que `FOR delete` da tabela da aresta negue. Quem controla isso é a permissão de apagar o registro.
+- **O `CANCEL SAGA` continua desfazendo um `RELATE`** sem passar por essas condições.
+- **Um `|` num id ou tipo de aresta, aceito antes, agora é erro.** Isso vale mesmo em bancos sem `PERMISSIONS`. Uma importação que contenha uma aresta assim é recusada.
 
 ### Quem é afetado pelas leituras
 
@@ -83,6 +108,7 @@ Tempo por registro lido por id, em microssegundos, mediana de três rodadas alte
 - Uma consulta com um caminho como `$x.campo` ou `a.b` deixa de varrer a tabela em várias threads quando algum `FOR select` do banco usa subconsulta, travessia de grafo ou uma função que não seja de cálculo sobre os próprios valores.
 - O `LIVE SELECT` avalia a condição uma vez por assinatura e por registro gravado (duas com `DIFF`), dentro do tempo da escrita. Esse custo não foi medido.
 - O `JOIN` avalia a condição uma vez para cada registro da tabela ligada, antes de juntar. Esse custo não foi medido.
+- O `RELATE` e o `UNRELATE` numa tabela de aresta com `PERMISSIONS` leem a aresta e avaliam a condição antes de gravar. Esse custo não foi medido.
 
 ## Índice COLUMNAR
 
@@ -126,7 +152,8 @@ A correção definitiva da primeira linha muda o formato da chave e exige recons
 | Limitação | Exemplo | O que fazer |
 |---|---|---|
 | A resposta de uma escrita traz o registro inteiro quando a permissão de escrita autoriza, mesmo que a de leitura negue | `UPDATE t:1 SET marca = 1` | Dê permissão de escrita só sobre registros que o usuário também pode ler |
-| **`RELATE` e `UNRELATE` não conferem `PERMISSIONS` nem Data Rules,** nem sobre os registros ligados nem na tabela da aresta. Quem pode gravar cria ou apaga arestas de qualquer registro. Se uma condição de leitura percorre o grafo, criar a aresta libera a leitura do registro negado | Com `FOR select WHERE ->visivel->grupo.nome = 'aberto'` em `doc`, basta `RELATE doc:1->visivel->grupo:aberto`, mesmo com `FOR create WHERE false` em `visivel` | Não dê papel de escrita a quem não pode ler tudo o que as condições de grafo protegem. Um `viewer` não grava arestas |
+| **Uma tabela de aresta sem `PERMISSIONS` de escrita continua aberta a quem grava.** Se uma condição de leitura percorre o grafo, criar a aresta libera a leitura do registro negado | Com `FOR select WHERE ->visivel->grupo.nome = 'aberto'` em `doc` e nada declarado em `visivel`, basta `RELATE doc:1->visivel->grupo:aberto` | Declare `FOR create`, `FOR update` e `FOR delete` em toda tabela de aresta usada numa condição de leitura |
+| `RELATE` e `UNRELATE` não aplicam Data Rules nem conferem se quem grava pode ler os registros ligados | Um usuário com Data Rule liga um registro que a regra esconde dele | Use `PERMISSIONS` na tabela da aresta para limitar as pontas. Um `viewer` não grava arestas |
 | A travessia (`->`), `graph::connected`, `graph::path` e a resposta do `UNRELATE` mostram os ids e as ligações de registros que o usuário não pode ler. Os campos não vêm | `RETURN graph::path(pessoa:ana, pessoa:cai)` | Não ponha dado sigiloso no id do registro nem trate a existência da ligação como segredo |
 
 Continuam valendo também as [outras limitações de segurança da 1.0.0](notas-1.0.0.md#limitações-de-segurança-conhecidas), entre elas as de `SHOW SAGA TRANSACTION`, `CANCEL SAGA`, `REEMBED`, `DATABASE LINK` e consultas `banco.tabela`. E, por leitura do código, sem reprodução nesta versão: se uma conexão WebSocket se autentica de novo com uma identidade de outro banco, as assinaturas de `LIVE SELECT` já abertas continuam ligadas ao banco anterior.
@@ -140,6 +167,7 @@ Tudo em máquinas Linux descartáveis no GCP:
 - Os testes do `JOIN` (`JoinPermissionTest`) foram rodados sem a correção: 11 dos 13 falham, e os outros 2 guardam o que não podia mudar nas condições que usam `JOIN`.
 - Os testes do índice `COLUMNAR` e de `graph::trail` (`ColumnarKeyEqualityTest`, `ColumnarBuildingIndexTest`, `ColumnarRedefineIndexTest`, `TableStatsBuildingIndexTest` e `GraphPermissionTest`) foram rodados sobre o código da 1.0.0: 14 dos 15 falham, e o outro confere que o índice pronto atende com o resultado certo. Com a correção, os 15 passam.
 - O roteiro que reproduziu os problemas na imagem publicada foi repetido contra uma imagem construída com a correção: `graph::trail` devolveu só os ids e as arestas, a igualdade acertou os 2.804 valores (45 erravam na 1.0.0) e o `count()` deu 20.000 nas 40 leituras feitas a partir da criação do índice.
-- A suíte completa do motor passou com todas as correções: 3.077 testes, 19 pulados, nenhuma falha.
+- Os testes de `RELATE` e `UNRELATE` (`RelatePermissionTest`) foram rodados sem a correção: 9 dos 12 falham, e os outros 3 guardam o que não podia mudar. Um décimo terceiro, da aresta forjada com `|`, falha mesmo com as `PERMISSIONS` aplicadas enquanto o caractere é aceito, e uma sondagem confirmou que a leitura era liberada. Com a correção, os 13 passam.
+- A suíte completa do motor passou com todas as correções: 3.090 testes, 19 pulados, nenhuma falha.
 
 Ainda não foram verificados nesta versão: as suítes dos SDKs (Software Development Kits), o ponta a ponta do AxonBase Enterprise, a atualização desde a 1.0.0, o cluster em máquinas separadas e o custo do `LIVE SELECT`.
