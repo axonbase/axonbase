@@ -179,5 +179,6 @@ Tudo em máquinas Linux descartáveis no GCP:
 - As suítes dos oito SDKs (Software Development Kits) passaram contra um servidor sem autenticação. Contra um servidor com autenticação, sete passam e dois testes de integração do Java falham no login, limitação [já descrita na 1.0.0](notas-1.0.0.md).
 - A atualização de um cluster de três nós desde a 1.0.0, um nó de cada vez e com escrita contínua, passou em 10 de 10 rodadas sem escrita perdida. Os três nós rodaram na mesma máquina.
 - Um volume gravado pela imagem publicada da 1.0.0 foi aberto pela versão nova, em um nó: os índices colunares responderam certo sem reconstrução, o índice com nome acentuado passou a gravar, as arestas antigas continuaram, o `RELATE` negado pela tabela da aresta passou a ser recusado, e a exportação, a importação num banco novo e o reinício conferiram.
+- Com o número 1.0.1 nos manifestos, que conferem entre si, a suíte do motor (3.094 testes, nenhuma falha) e as dos SDKs contra um servidor sem autenticação foram repetidas e passaram.
 
 Ainda não foram verificados nesta versão: o ponta a ponta do AxonBase Enterprise, o cluster em máquinas separadas e o custo do `LIVE SELECT`.
