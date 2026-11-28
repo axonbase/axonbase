@@ -1,10 +1,21 @@
 # Notas da versão 1.0.1 (rascunho)
 
-A 1.0.1 corrige quatro caminhos em que a condição de leitura de `PERMISSIONS` não era aplicada na [1.0.0](notas-1.0.0.md#limitações-de-segurança-conhecidas): a leitura por id, o `FETCH`, a leitura de um registro ligado e o `LIVE SELECT`.
+A 1.0.1 corrige quatro caminhos em que a condição de leitura de `PERMISSIONS` não era aplicada na [1.0.0](notas-1.0.0.md#limitações-de-segurança-conhecidas): a leitura por id, o `FETCH`, a leitura de um registro ligado e o `LIVE SELECT`. Corrige também uma falha de escrita que não constava nas notas da 1.0.0: `UPDATE`, `UPSERT` e `DELETE` sobre uma variável ignoravam as `PERMISSIONS`.
 
-**Esta correção muda o resultado de consultas que funcionavam.** Leia as [mudanças de comportamento](#mudanças-de-comportamento) antes de atualizar. O formato gravado em disco não muda.
+**Estas correções mudam o resultado de comandos que funcionavam.** Leia as [mudanças de comportamento](#mudanças-de-comportamento) antes de atualizar. O formato gravado em disco não muda.
 
-## O que foi corrigido
+## Escrita sobre uma variável
+
+Na 1.0.0, quando o alvo da escrita era uma variável que guarda um record id (`LET $x = t:2; UPDATE $x SET dono = 'eu'`), o motor não encontrava a tabela do registro. Com isso:
+
+- as condições `FOR update` e `FOR delete` não eram aplicadas, e quem tinha papel de escrita podia alterar, apagar ou tomar para si qualquer registro cujo id conhecesse;
+- as definições de campo não eram aplicadas no `UPDATE`: tipo, `DEFAULT`, `ASSERT` e o cálculo de embeddings.
+
+As Data Rules já valiam nesse caminho. A variável pode vir de um `LET` ou das variáveis enviadas na requisição.
+
+**Confira os dados.** A atualização não revê o que foi gravado antes dela. Se `PERMISSIONS` ou `ASSERT` protegem uma tabela que usuários com papel de escrita alcançam, procure registros alterados indevidamente ou fora das definições de campo. A auditoria, quando ligada, mostra quem gravou.
+
+## Leitura
 
 Em todos os casos abaixo, vale a mesma condição `FOR select` que o `SELECT` sobre a tabela já aplicava.
 
@@ -20,6 +31,11 @@ Em todos os casos abaixo, vale a mesma condição `FOR select` que o `SELECT` so
 No `LIVE SELECT`, um `$parâmetro` do filtro ou das colunas passa a vir de quem assinou. Antes vinha das variáveis de quem gravava.
 
 ## Mudanças de comportamento
+
+### Quem escreve por variável
+
+- **Um registro negado fica como está**, e o comando devolve uma lista vazia, sem erro. Um `UPSERT` sobre o id escrito por extenso continua devolvendo `permission denied`.
+- **Um `UPDATE` que gravava valores fora das definições de campo passa a falhar**, e os campos com `DEFAULT` que estavam ausentes passam a ser preenchidos.
 
 ### Quem é afetado pelas leituras
 
@@ -68,8 +84,6 @@ Tempo por registro lido por id, em microssegundos, mediana de três rodadas alte
 
 | Limitação | Exemplo | O que fazer |
 |---|---|---|
-| **`UPDATE` e `DELETE` sobre uma variável não conferem as `PERMISSIONS` de escrita.** O usuário altera, apaga ou toma para si um registro que a condição nega | `LET $x = t:2; UPDATE $x SET dono = 'eu'` | Não dê papel de escrita nem consultas AxonQL livres a quem não pode gravar na tabela inteira |
-| Um `UPDATE` sobre uma variável também não aplica as definições de campo: um `ASSERT` que recusa o valor é ignorado | `LET $x = t:1; UPDATE $x SET n = -1` | O mesmo da linha acima |
 | O `JOIN` não aplica as `PERMISSIONS` da tabela ligada | `SELECT * FROM pai JOIN t ON pai.k = t.k` | Não ofereça consultas AxonQL livres a quem não pode ler a tabela inteira |
 | A resposta de uma escrita traz o registro inteiro quando a permissão de escrita autoriza, mesmo que a de leitura negue | `UPDATE t:1 SET marca = 1` | Dê permissão de escrita só sobre registros que o usuário também pode ler |
 
@@ -80,6 +94,7 @@ Continuam valendo também as [outras limitações de segurança da 1.0.0](notas-
 Tudo em máquinas Linux descartáveis no GCP:
 
 - Os testes dos quatro caminhos (`ReadPermissionTest` e `LiveReadPermissionTest`) foram rodados sobre o código da 1.0.0: 33 dos 37 falham. Os outros 4 guardam comportamento que não podia mudar. Com a correção, os 37 passam.
-- Na suíte completa (3.034 testes, 19 pulados), um único teste novo falhou, por erro do próprio teste. Depois de reescrito, ele passou numa execução à parte e falhou sem a correção que cobre. A suíte inteira não foi repetida depois dessa mudança, que só tocou arquivos de teste.
+- Os testes da escrita por variável (`VariableWriteTargetTest`) foram rodados sem a correção: 14 dos 15 falham, e o outro confere que quem pode gravar continua gravando.
+- A suíte completa do motor passou com todas as correções: 3.049 testes, 19 pulados, nenhuma falha.
 
 Ainda não foram verificados nesta versão: as suítes dos SDKs (Software Development Kits), o ponta a ponta do AxonBase Enterprise, a atualização desde a 1.0.0, o cluster em máquinas separadas e o custo do `LIVE SELECT`.
