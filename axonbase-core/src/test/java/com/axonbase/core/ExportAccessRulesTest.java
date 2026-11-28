@@ -74,8 +74,9 @@ class ExportAccessRulesTest {
             .asArray().size());
         assertEquals(0, target.execute("SELECT * FROM conta", user("ana", "editor", null), null)
             .asArray().size());
-        assertEquals("bia", run(target, "RETURN pedido:2.dono").asString());
-        assertEquals(10L, run(target, "RETURN conta:1.saldo").asLong());
+        assertEquals("bia", target.execute("RETURN pedido:2.dono", user("bia", "editor", null), null).asString());
+        // a leitura por id segue as PERMISSIONS importadas
+        assertTrue(run(target, "RETURN conta:1.saldo").isNull());
         String ruled = target.execute("SELECT * FROM pedido", user("ana", "editor", "meus"), null).toString();
         assertFalse(ruled.contains("111"), ruled);
         Catalog catalog = target.findDatabase("n", "d").catalog();
@@ -83,6 +84,9 @@ class ExportAccessRulesTest {
         assertTrue(catalog.table("pedido").events().containsKey("registra"));
         assertTrue(catalog.table("conta").fields().get("saldo").notNull());
         assertTrue(catalog.table("conta").schemafull());
+        // abre a leitura só para conferir que o dado veio no dump
+        run(target, "DEFINE TABLE conta SCHEMAFULL PERMISSIONS FOR select WHERE true");
+        assertEquals(10L, run(target, "RETURN conta:1.saldo").asLong());
     }
 
     @Test

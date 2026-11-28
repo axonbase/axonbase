@@ -93,7 +93,7 @@ class ReadPermissionTest {
         "LET $alvo = item:2; SELECT * FROM $alvo",
         "SELECT * FROM [item:2]",
         "SELECT VALUE valor FROM [item:1, item:2]",
-        "LET $alvos = [item:2]; SELECT count() AS n, array::group(valor) AS v FROM $alvos GROUP ALL",
+        "LET $alvos = [item:2]; SELECT count() AS n, max(valor) AS v FROM $alvos GROUP ALL",
         "SELECT item:2.valor AS v FROM cliente:1",
         "RETURN (SELECT * FROM [item:2])"})
     void outrasFormasDeLerPeloIdTambemNegam(String query) {

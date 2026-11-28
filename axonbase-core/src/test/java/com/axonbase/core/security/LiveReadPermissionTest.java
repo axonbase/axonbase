@@ -265,6 +265,21 @@ class LiveReadPermissionTest {
     }
 
     @Test
+    void permissaoRecursivaNoAvisoNaoDerrubaAEscrita() {
+        Datastore ds = ds();
+        run(ds, "DEFINE TABLE eco SCHEMALESS PERMISSIONS FOR select WHERE (SELECT VALUE id FROM eco) != []");
+        Session ana = user("ana");
+        List<LiveBus.Notification> got = collect(ana);
+        ds.execute("LIVE SELECT * FROM eco", ana, null);
+
+        run(ds, "CREATE eco:1");
+
+        assertEquals(List.of(), got);
+        run(ds, "DEFINE TABLE eco SCHEMALESS PERMISSIONS FOR select WHERE true");
+        assertEquals(1, run(ds, "SELECT * FROM eco").asArray().size());
+    }
+
+    @Test
     void permissaoQueFalhaNoAvisoNaoDerrubaAEscrita() {
         Datastore ds = ds();
         run(ds, "DEFINE TABLE torta SCHEMALESS PERMISSIONS FOR select WHERE funcao_que_nao_existe() = 1");

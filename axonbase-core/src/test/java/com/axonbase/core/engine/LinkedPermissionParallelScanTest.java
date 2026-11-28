@@ -28,12 +28,33 @@ class LinkedPermissionParallelScanTest {
         return ds.execute(sql, session, null);
     }
 
-    @Test
-    @DisplayName("caminho que lê tabela com permissão por subconsulta não usa o pool")
-    void linkedSubqueryPermissionStaysSequential() {
+    private void fill() {
         for (int i = 0; i < ROWS; i++) {
             run("CREATE p:" + i + " CONTENT {v: " + (i % 100) + "}");
         }
+    }
+
+    @Test
+    @DisplayName("subconsulta de uma permissão lê o registro ligado como ele é, também em tabela grande")
+    void policySubqueryOverLargeTableReadsLinksRaw() {
+        fill();
+        run("CREATE lim:1 CONTENT {valor: 10}");
+        run("CREATE alvo:1 CONTENT {nome: 'um'}");
+        run("DEFINE TABLE lim SCHEMALESS PERMISSIONS FOR select WHERE false");
+        // a permissão é de escrita e todas as de leitura são simples: nada além da política segura a varredura.
+        // Sem GROUP, o agregado com VALUE é o próprio número
+        run("DEFINE TABLE alvo SCHEMALESS PERMISSIONS FOR update WHERE "
+            + "(SELECT VALUE count() FROM p WHERE v >= $lim.valor) = " + (ROWS / 100 * 90));
+
+        AxonValue updated = run("LET $lim = lim:1; UPDATE alvo:1 SET nome = 'dois'");
+
+        assertEquals(1, updated.asArray().size());
+    }
+
+    @Test
+    @DisplayName("caminho que lê tabela com permissão por subconsulta não usa o pool")
+    void linkedSubqueryPermissionStaysSequential() {
+        fill();
         run("CREATE acl:1 CONTENT {v: 10}");
         run("CREATE lim:1 CONTENT {valor: 10}");
         run("DEFINE TABLE lim SCHEMALESS PERMISSIONS FOR select WHERE valor INSIDE (SELECT VALUE v FROM acl)");
