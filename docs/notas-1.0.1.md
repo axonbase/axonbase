@@ -25,6 +25,7 @@ Em todos os casos abaixo, vale a mesma condição `FOR select` que o `SELECT` so
 | `FROM` com ids que não nomeiam a tabela | `SELECT * FROM $id`, `SELECT * FROM [t:1, t:2]` | O registro fica fora do resultado |
 | `FETCH` | `SELECT ->comprou->t AS itens FROM c:1 FETCH itens` | O record id continua no lugar, sem os campos |
 | Registro ligado | `RETURN c:1->comprou->t.campo`, ou o mesmo caminho num `WHERE` | O valor fica de fora, e o filtro não o enxerga |
+| `JOIN` | `SELECT * FROM pai JOIN t ON pai.k = t.k` | O registro fica fora da junção, e a linha que dependia dele não aparece. A falha não constava nas notas da 1.0.0 |
 | Funções de grafo | `graph::trail(c:1, t:2)` | A linha do nó traz só o `id` e as arestas do caminho |
 | `LIVE SELECT` | qualquer assinatura numa tabela com `PERMISSIONS` | O aviso não é enviado |
 
@@ -77,6 +78,7 @@ Tempo por registro lido por id, em microssegundos, mediana de três rodadas alte
 - O resultado de uma subconsulta sem `$` é reaproveitado dentro do mesmo comando, por isso o custo se dilui quando ele lê muitos registros.
 - Uma consulta com um caminho como `$x.campo` ou `a.b` deixa de varrer a tabela em várias threads quando algum `FOR select` do banco usa subconsulta, travessia de grafo ou uma função que não seja de cálculo sobre os próprios valores.
 - O `LIVE SELECT` avalia a condição uma vez por assinatura e por registro gravado (duas com `DIFF`), dentro do tempo da escrita. Esse custo não foi medido.
+- O `JOIN` avalia a condição uma vez para cada registro da tabela ligada, antes de juntar. Esse custo não foi medido.
 
 ## O que continua sem proteção
 
@@ -84,7 +86,6 @@ Tempo por registro lido por id, em microssegundos, mediana de três rodadas alte
 
 | Limitação | Exemplo | O que fazer |
 |---|---|---|
-| O `JOIN` não aplica as `PERMISSIONS` da tabela ligada | `SELECT * FROM pai JOIN t ON pai.k = t.k` | Não ofereça consultas AxonQL livres a quem não pode ler a tabela inteira |
 | A resposta de uma escrita traz o registro inteiro quando a permissão de escrita autoriza, mesmo que a de leitura negue | `UPDATE t:1 SET marca = 1` | Dê permissão de escrita só sobre registros que o usuário também pode ler |
 
 Continuam valendo também as [outras limitações de segurança da 1.0.0](notas-1.0.0.md#limitações-de-segurança-conhecidas), entre elas as de `SHOW SAGA TRANSACTION`, `CANCEL SAGA`, `REEMBED`, `DATABASE LINK` e consultas `banco.tabela`. E, por leitura do código, sem reprodução nesta versão: se uma conexão WebSocket se autentica de novo com uma identidade de outro banco, as assinaturas de `LIVE SELECT` já abertas continuam ligadas ao banco anterior.
@@ -95,6 +96,7 @@ Tudo em máquinas Linux descartáveis no GCP:
 
 - Os testes dos quatro caminhos (`ReadPermissionTest` e `LiveReadPermissionTest`) foram rodados sobre o código da 1.0.0: 33 dos 37 falham. Os outros 4 guardam comportamento que não podia mudar. Com a correção, os 37 passam.
 - Os testes da escrita por variável (`VariableWriteTargetTest`) foram rodados sem a correção: 14 dos 15 falham, e o outro confere que quem pode gravar continua gravando.
-- A suíte completa do motor passou com todas as correções: 3.049 testes, 19 pulados, nenhuma falha.
+- Os testes do `JOIN` (`JoinPermissionTest`) foram rodados sem a correção: 11 dos 13 falham, e os outros 2 guardam o que não podia mudar nas condições que usam `JOIN`.
+- A suíte completa do motor passou com as correções de permissões: 3.062 testes, 19 pulados, nenhuma falha.
 
 Ainda não foram verificados nesta versão: as suítes dos SDKs (Software Development Kits), o ponta a ponta do AxonBase Enterprise, a atualização desde a 1.0.0, o cluster em máquinas separadas e o custo do `LIVE SELECT`.
