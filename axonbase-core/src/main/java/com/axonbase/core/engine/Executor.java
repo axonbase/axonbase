@@ -4795,6 +4795,7 @@ return score;
         if (from.isRecordId() && to.isRecordId()) {
             AxonValue.RecordId fromR = from.asRecordId();
             AxonValue.RecordId toR = to.asRecordId();
+            refuseSeparator(fromR, kind, toR);
             // o tipo da aresta passa a existir no catálogo (como DEFINE TABLE tipo SCHEMALESS), que é por onde
             // INFO FOR DATABASE e a página Relations graph do Enterprise descobrem as arestas de um banco
             if (Datastore.PLAIN_NAME.matcher(kind).matches()) {
@@ -4870,6 +4871,22 @@ return score;
         edge.put("in", from);
         edge.put("out", to);
         return AxonValue.object(edge);
+    }
+
+    /**
+     * A chave da aresta separa as partes com {@code |}, sem escapar: um {@code |} dentro de uma delas faria a aresta
+     * ser lida como outra, inclusive de uma tabela cujas PERMISSIONS negam criá-la. O CANCEL de uma SAGA repõe o que
+     * já existia.
+     */
+    private void refuseSeparator(AxonValue.RecordId from, String kind, AxonValue.RecordId to) {
+        if (compensates(kind)) {
+            return;
+        }
+        for (String part : new String[] {from.table(), keyToken(from.key()), kind, to.table(), keyToken(to.key())}) {
+            if (part.indexOf('|') >= 0) {
+                throw errorStmt(Messages.get("stmt_relate_separator", part));
+            }
+        }
     }
 
     /** Remove a aresta se FOR delete da tabela dela permitir. A negada fica, como um registro no DELETE. */
