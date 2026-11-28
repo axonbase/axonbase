@@ -14,6 +14,7 @@ Read this before using version 1.0.1 in production.
 - Data rules do not apply to `RELATE` and `UNRELATE`.
 - Traversal (`->`), `graph::connected`, `graph::path` and the answer of `UNRELATE` show the ids and links of records the user may not read, without their fields.
 - The answer of a write carries the whole record when the write permission allows it, even if the read permission denies it.
+- `GET /admin/v1/backups/export` needs a root-scope operator and returns every record, without table permissions or data rules.
 - `SHOW SAGA TRANSACTION` shows the previous state of records without `PERMISSIONS`, data rules or masks. Whoever reaches a saga and can write can cancel it, which restores that state even where `PERMISSIONS` would deny the write.
 - A saga correlation id (`$saga_corr` or `X-Correlation-Id`) grants no scope check of its own, and a saga opened without a namespace and without steps can be finished by any identity that writes.
 - `REEMBED` does not require an administrator and rewrites rows without checking `PERMISSIONS`.
@@ -55,11 +56,11 @@ Read this before using version 1.0.1 in production.
 
 A data rule filters rows in `SELECT` (including `JOIN`), `UPDATE` and `DELETE`, and restricts what `CREATE`, `INSERT` and `UPSERT` can write. It does not apply to `RELATE` and `UNRELATE`. It masks top level fields in query results and write responses, including `SELECT VALUE`, aliases, access by record id and `FETCH`. Access is denied when a rule assigned to the user does not exist in the current database, or when the rule needs a value the session does not have (for example `$auth.tenant` without that claim). A user with a data rule cannot open `LIVE SELECT`, call `/export` or read the `AUDIT_LOG` and `AUDIT_CASES` virtual tables. An `UPSERT` over an existing record that a rule or a permission refuses leaves it untouched.
 
-Table `PERMISSIONS` follow the same principle for token data: a condition that mentions a missing `$auth` or `$token` value denies. The `PERMISSIONS` of an edge table apply to `RELATE` (`FOR create` for a new edge, `FOR update` for an existing one) and to `UNRELATE` (`FOR delete`), and the condition sees `in`, `out` and the edge properties. `RELATE` refuses the character `|` in the edge type, table names and record ids. The database export carries table permissions and data rules, never users, passwords, tokens, accesses or link credentials.
+Table `PERMISSIONS` follow the same principle for token data: a condition that mentions a missing `$auth` or `$token` value denies. The `PERMISSIONS` of an edge table apply to `RELATE` (`FOR create` for a new edge, `FOR update` for an existing one) and to `UNRELATE` (`FOR delete`), and the condition sees `in`, `out` and the edge properties. Their `FOR select` applies to reading edge properties (`->edge.field`). `RELATE` refuses the character `|` in the edge type, table names and record ids. The database export (`GET /export`) requires a database administrator and does not filter records; it carries table permissions and data rules, never users, passwords, tokens, accesses or link credentials.
 
 In an authenticated session, a database administrator is required to drop a table, to declare `PERMISSIONS`, and to change an existing one (`DEFINE`, `CREATE` or `ALTER TABLE`, `DROP INDEX`, partitions and TTL (Time To Live), and replacing a field or index, or adding one to a table with permissions). Creating a new table without permissions, adding fields and indexes to an unprotected table and repeating a definition unchanged stay open to writers.
 
-Expressions that come from a schema or a policy (field `DEFAULT` and `ASSERT`, `CHECK`, `PERMISSIONS`, data rules, event conditions, program parameter defaults and `LIVE SELECT` filters and columns) only read, and only the database of the table. This holds for subqueries and for the programs they call: writes, schema, user, access, saga, `USE`, transaction, `KILL` and `LIVE` statements, `kv::set`, `kv::del`, other databases and database links are refused. Stored definitions still load on restart and fail when evaluated. An AxonPL function only reads, also through subqueries.
+Expressions that come from a schema or a policy (field `DEFAULT` and `ASSERT`, `CHECK`, `PERMISSIONS`, data rules, event conditions, program parameter defaults and `LIVE SELECT` filters and columns) only read, and only the database of the table. This holds for subqueries and for the programs they call: writes, schema, user, access, saga, `USE`, transaction, `KILL` and `LIVE` statements, `kv::set`, `kv::del`, other databases and database links are refused. Stored definitions still load on restart and fail when evaluated. An AxonPL function only reads, also through subqueries. A `CHECK` or field `ASSERT` reads linked records with the permissions of whoever writes, and refuses the write when one of those reads is denied.
 
 Naming another database of the namespace (`database.table`) requires a namespace or root identity. In an authenticated session, `DEFINE`, `CREATE` and `DROP` of embeddings and analyzers require a database administrator, except repeating the current definition unchanged. The same applies to `CREATE`, `CREATE OR REPLACE` and `DROP` of AxonPL functions, procedures and packages (only an unchanged `CREATE OR REPLACE` stays open to writers). Calling them does not change. Programs stored earlier keep running as the caller, so review them with `INFO FOR DATABASE` and `INFO FOR FUNCTION`, `PROCEDURE` or `PACKAGE`.
 
@@ -77,7 +78,7 @@ The following paths are **not** covered, so a data rule is not a complete isolat
 - schema statements, as well as `RELATE` and `UNRELATE`, are not restricted by data rules (dropping or changing an existing table requires a database administrator, see below)
 - error messages, such as a unique index or primary key violation, can reveal that a hidden value exists
 - a program declared `SECURITY DEFINER` runs with the rules of its owner
-- backup and management routes, which require an administrative role
+- backup and management routes, which require an operator or administrator role
 
 ## SDKs
 
