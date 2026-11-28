@@ -2,7 +2,7 @@
 
 A 1.0.1 corrige três problemas da 1.0.0:
 
-- quatro caminhos em que a condição de leitura de `PERMISSIONS` não era aplicada [na 1.0.0](notas-1.0.0.md#limitações-de-segurança-conhecidas): a leitura por id, o `FETCH`, a leitura de um registro ligado e o `LIVE SELECT`;
+- caminhos em que a condição de leitura de `PERMISSIONS` não era aplicada [na 1.0.0](notas-1.0.0.md#limitações-de-segurança-conhecidas): a leitura por id, o `FETCH`, a leitura de um registro ligado, o `LIVE SELECT` e o `JOIN`;
 - uma falha de escrita que não constava nas notas da 1.0.0: `UPDATE`, `UPSERT` e `DELETE` [sobre uma variável](#escrita-sobre-uma-variável) ignoravam as `PERMISSIONS`;
 - resultados errados ou incompletos em consultas e escritas que usam [índice `COLUMNAR`](#índice-columnar).
 
@@ -29,6 +29,7 @@ Em todos os casos abaixo, vale a mesma condição `FOR select` que o `SELECT` so
 | `FROM` com ids que não nomeiam a tabela | `SELECT * FROM $id`, `SELECT * FROM [t:1, t:2]` | O registro fica fora do resultado |
 | `FETCH` | `SELECT ->comprou->t AS itens FROM c:1 FETCH itens` | O record id continua no lugar, sem os campos |
 | Registro ligado | `RETURN c:1->comprou->t.campo`, ou o mesmo caminho num `WHERE` | O valor fica de fora, e o filtro não o enxerga |
+| `JOIN` | `SELECT * FROM pai JOIN t ON pai.k = t.k` | O registro fica fora da junção, e a linha que dependia dele não aparece. A falha não constava nas notas da 1.0.0 |
 | Funções de grafo | `graph::trail(c:1, t:2)` | A linha do nó traz só o `id` e as arestas do caminho |
 | `LIVE SELECT` | qualquer assinatura numa tabela com `PERMISSIONS` | O aviso não é enviado |
 
@@ -81,6 +82,7 @@ Tempo por registro lido por id, em microssegundos, mediana de três rodadas alte
 - O resultado de uma subconsulta sem `$` é reaproveitado dentro do mesmo comando, por isso o custo se dilui quando ele lê muitos registros.
 - Uma consulta com um caminho como `$x.campo` ou `a.b` deixa de varrer a tabela em várias threads quando algum `FOR select` do banco usa subconsulta, travessia de grafo ou uma função que não seja de cálculo sobre os próprios valores.
 - O `LIVE SELECT` avalia a condição uma vez por assinatura e por registro gravado (duas com `DIFF`), dentro do tempo da escrita. Esse custo não foi medido.
+- O `JOIN` avalia a condição uma vez para cada registro da tabela ligada, antes de juntar. Esse custo não foi medido.
 
 ## Índice COLUMNAR
 
@@ -123,7 +125,6 @@ A correção definitiva da primeira linha muda o formato da chave e exige recons
 
 | Limitação | Exemplo | O que fazer |
 |---|---|---|
-| O `JOIN` não aplica as `PERMISSIONS` da tabela ligada | `SELECT * FROM pai JOIN t ON pai.k = t.k` | Não ofereça consultas AxonQL livres a quem não pode ler a tabela inteira |
 | A resposta de uma escrita traz o registro inteiro quando a permissão de escrita autoriza, mesmo que a de leitura negue | `UPDATE t:1 SET marca = 1` | Dê permissão de escrita só sobre registros que o usuário também pode ler |
 | **`RELATE` e `UNRELATE` não conferem `PERMISSIONS` nem Data Rules,** nem sobre os registros ligados nem na tabela da aresta. Quem pode gravar cria ou apaga arestas de qualquer registro. Se uma condição de leitura percorre o grafo, criar a aresta libera a leitura do registro negado | Com `FOR select WHERE ->visivel->grupo.nome = 'aberto'` em `doc`, basta `RELATE doc:1->visivel->grupo:aberto`, mesmo com `FOR create WHERE false` em `visivel` | Não dê papel de escrita a quem não pode ler tudo o que as condições de grafo protegem. Um `viewer` não grava arestas |
 | A travessia (`->`), `graph::connected`, `graph::path` e a resposta do `UNRELATE` mostram os ids e as ligações de registros que o usuário não pode ler. Os campos não vêm | `RETURN graph::path(pessoa:ana, pessoa:cai)` | Não ponha dado sigiloso no id do registro nem trate a existência da ligação como segredo |
@@ -136,8 +137,9 @@ Tudo em máquinas Linux descartáveis no GCP:
 
 - Os testes dos quatro caminhos (`ReadPermissionTest` e `LiveReadPermissionTest`) foram rodados sobre o código da 1.0.0: 33 dos 37 falham. Os outros 4 guardam comportamento que não podia mudar. Com a correção, os 37 passam.
 - Os testes da escrita por variável (`VariableWriteTargetTest`) foram rodados sem a correção: 14 dos 15 falham, e o outro confere que quem pode gravar continua gravando.
+- Os testes do `JOIN` (`JoinPermissionTest`) foram rodados sem a correção: 11 dos 13 falham, e os outros 2 guardam o que não podia mudar nas condições que usam `JOIN`.
 - Os testes do índice `COLUMNAR` e de `graph::trail` (`ColumnarKeyEqualityTest`, `ColumnarBuildingIndexTest`, `ColumnarRedefineIndexTest`, `TableStatsBuildingIndexTest` e `GraphPermissionTest`) foram rodados sobre o código da 1.0.0: 14 dos 15 falham, e o outro confere que o índice pronto atende com o resultado certo. Com a correção, os 15 passam.
 - O roteiro que reproduziu os problemas na imagem publicada foi repetido contra uma imagem construída com a correção: `graph::trail` devolveu só os ids e as arestas, a igualdade acertou os 2.804 valores (45 erravam na 1.0.0) e o `count()` deu 20.000 nas 40 leituras feitas a partir da criação do índice.
-- A suíte completa do motor passou com todas as correções: 3.064 testes, 19 pulados, nenhuma falha.
+- A suíte completa do motor passou com todas as correções: 3.077 testes, 19 pulados, nenhuma falha.
 
 Ainda não foram verificados nesta versão: as suítes dos SDKs (Software Development Kits), o ponta a ponta do AxonBase Enterprise, a atualização desde a 1.0.0, o cluster em máquinas separadas e o custo do `LIVE SELECT`.
