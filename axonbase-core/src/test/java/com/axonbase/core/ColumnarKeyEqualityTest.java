@@ -45,9 +45,14 @@ class ColumnarKeyEqualityTest {
         return ds.execute(query, session(), null);
     }
 
+    /** O id sem as aspas: o CREATE o devolve como record id e o SELECT por índice, como texto. */
+    private static String id(AxonValue row) {
+        return row.asObject().get("id").toString().replace("\"", "");
+    }
+
     private static TreeSet<String> ids(AxonValue rows) {
         TreeSet<String> out = new TreeSet<>();
-        rows.asArray().forEach(row -> out.add(row.asObject().get("id").toString()));
+        rows.asArray().forEach(row -> out.add(id(row)));
         return out;
     }
 
@@ -58,7 +63,7 @@ class ColumnarKeyEqualityTest {
         for (int i = 0; i < literals.size(); i++) {
             AxonValue created = run(ds, "CREATE n:" + i + " CONTENT {v: " + literals.get(i) + "}");
             AxonValue row = created.isArray() ? created.asArray().get(0) : created;
-            expected.computeIfAbsent(literals.get(i), k -> new TreeSet<>()).add(row.asObject().get("id").toString());
+            expected.computeIfAbsent(literals.get(i), k -> new TreeSet<>()).add(id(row));
         }
         assertEquals("COLUMNAR", run(ds, "EXPLAIN SELECT id FROM n WHERE v = " + literals.get(0))
             .asObject().get("strategy").asString());
@@ -129,7 +134,7 @@ class ColumnarKeyEqualityTest {
     }
 
     @Test
-    @DisplayName("UPDATE e DELETE com WHERE alcançam as linhas")
+    @DisplayName("UPDATE, UPSERT e DELETE com WHERE alcançam as linhas")
     void escritasPeloIndice() {
         Datastore ds = ds();
         run(ds, "CREATE n:32768 CONTENT {v: 32768}");
@@ -139,6 +144,9 @@ class ColumnarKeyEqualityTest {
 
         assertEquals(1, run(ds, "UPDATE n SET marca = true WHERE v = 57755").asArray().size());
         assertEquals(true, run(ds, "RETURN n:57755.marca").asBool());
+        // sem achar a linha, o UPSERT criaria outra
+        run(ds, "UPSERT n SET marca = false WHERE v = 57755");
+        assertEquals(4, run(ds, "SELECT id FROM n").asArray().size());
         run(ds, "DELETE n WHERE v = 124089");
         assertEquals(3, run(ds, "SELECT id FROM n").asArray().size());
     }
@@ -159,6 +167,26 @@ class ColumnarKeyEqualityTest {
     }
 
     @Test
+    @DisplayName("número e texto numérico se igualam pelo índice como na varredura")
+    void numeroETextoNumerico() {
+        Datastore ds = ds();
+        List<String> literals = List.of("10", "'10'", "'10.0'", "'1e1'", "10.5", "'10.50'", "57755", "'57755'", "'dez'");
+        for (int i = 0; i < literals.size(); i++) {
+            run(ds, "CREATE n:" + i + " CONTENT {v: " + literals.get(i) + "}");
+            run(ds, "CREATE semindice:" + i + " CONTENT {v: " + literals.get(i) + "}");
+        }
+
+        for (String literal : literals) {
+            TreeSet<String> scanned = new TreeSet<>();
+            ids(run(ds, "SELECT id FROM semindice WHERE v = " + literal))
+                .forEach(id -> scanned.add(id.replace("semindice:", "n:")));
+            assertEquals(scanned, ids(run(ds, "SELECT id FROM n WHERE v = " + literal)), "v = " + literal);
+        }
+        assertEquals(4, run(ds, "SELECT id FROM n WHERE v = 10").asArray().size());
+        assertEquals(2, run(ds, "SELECT id FROM n WHERE v = 10 LIMIT 2").asArray().size());
+    }
+
+    @Test
     @DisplayName("entradas sem valor, de índice criado antes da 0.7.0, não escondem linhas")
     void entradasDoFormatoAntigo() {
         Datastore ds = ds();
@@ -173,5 +201,8 @@ class ColumnarKeyEqualityTest {
         for (String v : REPORTED) {
             assertEquals(1, run(ds, "SELECT id FROM n WHERE v = " + v).asArray().size(), "v = " + v);
         }
+        // sem as entradas, o EXPLAIN ANALYZE conta a varredura que a consulta faz
+        assertEquals(REPORTED.size(), run(ds, "EXPLAIN ANALYZE SELECT id FROM n WHERE v = 57755")
+            .asObject().get("examinedRows").asLong());
     }
 }
