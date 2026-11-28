@@ -120,6 +120,7 @@ Afeta quem tem algum índice `COLUMNAR`. Todos estes defeitos já existiam na 1.
 | Numa coluna com números e textos numéricos misturados, a igualdade só achava o tipo escrito na consulta | `WHERE v = 10` não achava a linha gravada com `'10'` quando outra tinha `10` | As duas são achadas, como na varredura |
 | Um índice em construção já atendia consultas, com as linhas indexadas até ali | Com 200.000 linhas, um `count()` que devia dar 20.000 deu 4.952, 9.401 e 14.152 | O índice só atende quando fica pronto. Até lá a consulta varre a tabela |
 | Redefinir um índice deixava consultas simultâneas usarem o antigo enquanto ele era apagado | `DEFINE INDEX` repetido sobre o mesmo índice | O antigo deixa de atender antes de perder entradas |
+| Com nome acentuado no namespace, no banco, na tabela, na coluna ou no índice, as escritas e a igualdade falhavam com `BufferOverflowException` | `` DEFINE INDEX p_col ON TABLE `preço` COLUMNS `número` COLUMNAR `` | Funciona como com os demais nomes. As chaves de quem não usa acento não mudam |
 
 Nos três primeiros casos, `UPDATE` e `DELETE` com o mesmo `WHERE` também deixavam linhas de fora, e um `UPSERT` podia criar um registro novo em vez de alterar o existente. A contagem de linhas das estatísticas de tabela, na API (Application Programming Interface) de administração, também vinha parcial durante a construção.
 
@@ -131,6 +132,7 @@ A atualização não refaz escritas antigas. Se um `UPDATE`, `UPSERT` ou `DELETE
 
 - **Índice criado na 0.7.0 ou depois: não.** As entradas já guardam a linha e o valor, e o formato não muda.
 - **Índice criado antes da 0.7.0 e nunca recriado: recomendado.** As entradas não guardam o valor. A igualdade passa a ler a tabela, com o resultado certo e mais devagar. Para o índice voltar a ser usado, apague e crie de novo, com `DROP INDEX nome ON TABLE tabela` seguido do `DEFINE INDEX ... COLUMNAR` original. Enquanto a construção roda, as consultas varrem a tabela. Na dúvida sobre a versão em que o índice foi criado, recriar é seguro.
+- **Índice com nome acentuado:** se a tabela já tiver registros, apague e crie de novo, por segurança. A 1.0.0 não conseguia gravar entradas nele.
 
 ### Desempenho
 
@@ -141,9 +143,8 @@ A igualdade passa a ler o conteúdo das entradas do índice, e carrega só os re
 | Limitação | Quando acontece | O que fazer |
 |---|---|---|
 | **Duas linhas podem receber a mesma chave no índice, e uma apaga a entrada da outra.** O `count()` e outros agregados respondidos pelo índice contam uma linha a menos, e a igualdade pode deixá-la de fora | Exige ids de texto e uma coincidência entre o fim de um valor e o começo do id. Foi reproduzido com os ids `c:sales` e `c:ales` e dois textos de 150 e 151 caracteres que diferem só no último | Não use índice `COLUMNAR` em tabela com ids de texto escolhidos por quem grava, se a contagem precisar ser exata. Recriar o índice não resolve |
-| **Nome acentuado faz toda escrita falhar** (`BufferOverflowException`) | Índice `COLUMNAR` numa tabela ou coluna com nome acentuado | Use nomes sem acento |
 
-A correção definitiva da primeira linha muda o formato da chave e exige reconstruir os índices. Ficou para uma versão futura.
+A correção definitiva muda o formato da chave e exige reconstruir os índices. Ficou para uma versão futura.
 
 ## O que continua sem proteção
 
@@ -168,6 +169,7 @@ Tudo em máquinas Linux descartáveis no GCP:
 - Os testes do índice `COLUMNAR` e de `graph::trail` (`ColumnarKeyEqualityTest`, `ColumnarBuildingIndexTest`, `ColumnarRedefineIndexTest`, `TableStatsBuildingIndexTest` e `GraphPermissionTest`) foram rodados sobre o código da 1.0.0: 14 dos 15 falham, e o outro confere que o índice pronto atende com o resultado certo. Com a correção, os 15 passam.
 - O roteiro que reproduziu os problemas na imagem publicada foi repetido contra uma imagem construída com a correção: `graph::trail` devolveu só os ids e as arestas, a igualdade acertou os 2.804 valores (45 erravam na 1.0.0) e o `count()` deu 20.000 nas 40 leituras feitas a partir da criação do índice.
 - Os testes de `RELATE` e `UNRELATE` (`RelatePermissionTest`) foram rodados sem a correção: 9 dos 12 falham, e os outros 3 guardam o que não podia mudar. Um décimo terceiro, da aresta forjada com `|`, falha mesmo com as `PERMISSIONS` aplicadas enquanto o caractere é aceito, e uma sondagem confirmou que a leitura era liberada. Com a correção, os 13 passam.
-- A suíte completa do motor passou com todas as correções: 3.090 testes, 19 pulados, nenhuma falha.
+- Os testes do índice `COLUMNAR` com nomes acentuados (`ColumnarAccentedNameTest`) foram rodados sem a correção: os 4 falham com `BufferOverflowException`. Com ela, os 4 passam.
+- A suíte completa do motor passou com todas as correções: 3.094 testes, 19 pulados, nenhuma falha.
 
 Ainda não foram verificados nesta versão: as suítes dos SDKs (Software Development Kits), o ponta a ponta do AxonBase Enterprise, a atualização desde a 1.0.0, o cluster em máquinas separadas e o custo do `LIVE SELECT`.
