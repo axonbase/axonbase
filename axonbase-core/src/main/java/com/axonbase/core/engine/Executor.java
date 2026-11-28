@@ -4804,6 +4804,15 @@ return score;
             Map<String, AxonValue> properties = new LinkedHashMap<>(assigned);
             properties.remove("in");
             properties.remove("out");
+            if (restrictsEdges(db, kind)) {
+                // aresta nova pede FOR create sobre o que vai ser gravado; numa que existe, FOR update sobre o atual
+                String outKey = edgeKey(db, "out", fromR, kind, toR);
+                boolean exists = records(db).get(outKey).isPresent();
+                if (!edgeAllowed(fromR, kind, toR, exists ? edgeProperties(db, outKey) : properties,
+                        exists ? "update" : "create")) {
+                    throw errorStmt("permission denied");
+                }
+            }
             String sagaCorr = sagaCorrelation();
             if (sagaCorr != null) {
                 recordEdgeStep(sagaCorr, db, fromR, kind, toR);
@@ -4837,7 +4846,7 @@ return score;
         }
         AxonValue.RecordId f = from.asRecordId();
         if (to != null) {
-            if (removeEdge(db, f, kind, to.asRecordId())) {
+            if (unrelate(db, f, kind, to.asRecordId())) {
                 removed.add(edgeValue(from, to));
             }
             return AxonValue.array(removed);
@@ -4849,7 +4858,7 @@ return score;
                 continue;
             }
             AxonValue target = AxonValue.record(parts[0], parseKeyVal(parts[1]));
-            if (removeEdge(db, f, kind, target.asRecordId())) {
+            if (unrelate(db, f, kind, target.asRecordId())) {
                 removed.add(edgeValue(from, target));
             }
         }
@@ -4861,6 +4870,33 @@ return score;
         edge.put("in", from);
         edge.put("out", to);
         return AxonValue.object(edge);
+    }
+
+    /** Remove a aresta se FOR delete da tabela dela permitir. A negada fica, como um registro no DELETE. */
+    private boolean unrelate(Database db, AxonValue.RecordId from, String kind, AxonValue.RecordId to) {
+        if (restrictsEdges(db, kind)) {
+            String outKey = edgeKey(db, "out", from, kind, to);
+            if (records(db).get(outKey).isEmpty()
+                || !edgeAllowed(from, kind, to, edgeProperties(db, outKey), "delete")) {
+                return false;
+            }
+        }
+        return removeEdge(db, from, kind, to);
+    }
+
+    /** A tabela da aresta tem PERMISSIONS: sem elas o RELATE e o UNRELATE não precisam ler a aresta antes. */
+    private boolean restrictsEdges(Database db, String kind) {
+        Catalog.TableDef def = db.catalog().table(kind);
+        return def != null && def.permissions() != null;
+    }
+
+    /** As PERMISSIONS da tabela da aresta; a condição enxerga {@code in}, {@code out} e as propriedades. */
+    private boolean edgeAllowed(AxonValue.RecordId from, String kind, AxonValue.RecordId to,
+                                Map<String, AxonValue> properties, String action) {
+        Map<String, AxonValue> edge = new LinkedHashMap<>(properties);
+        edge.put("in", AxonValue.record(from.table(), from.key()));
+        edge.put("out", AxonValue.record(to.table(), to.key()));
+        return allowed(new Document(new RecordId(kind, AxonValue.str("")), AxonValue.object(edge)), kind, action);
     }
 
     /** Apaga a chave de saída e o espelho de entrada; {@code true} se a aresta existia. */
