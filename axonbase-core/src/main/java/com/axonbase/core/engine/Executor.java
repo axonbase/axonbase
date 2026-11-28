@@ -1782,8 +1782,7 @@ public final class Executor {
             }
             if (present && value != null && fd.assertExpr() != null && !compensating) {
                 AxonValue asserted = value;
-                AxonValue ok = asDefinition(() -> evalWithValue(fd.assertExpr(), asserted));
-                if (!truthy(ok)) {
+                if (!holds(() -> evalWithValue(fd.assertExpr(), asserted))) {
                     throw AxonError.internal(Messages.get("stmt_assert_failed", fieldName, value));
                 }
             }
@@ -4671,12 +4670,48 @@ return score;
         }
         // numa subconsulta ou função chamada pela política, as PERMISSIONS não voltam a ser aplicadas à ligação
         if (INSIDE_POLICY.get() == null && !allowed(doc, doc.id().table(), "select")) {
+            noteDenied();
             return null;
         }
         if (!com.axonbase.core.security.Authz.hasDataRules(session.auth())) {
             return doc.current();
         }
-        return dataRuleFilter(doc) ? applyDataRuleMask(doc.current()) : null;
+        if (!dataRuleFilter(doc)) {
+            noteDenied();
+            return null;
+        }
+        return applyDataRuleMask(doc.current());
+    }
+
+    /** Marcado quando uma restrição lê o que é negado a quem grava; {@code null} fora de uma restrição. */
+    private static final ThreadLocal<boolean[]> DENIED_TO_CONSTRAINT = new ThreadLocal<>();
+
+    /**
+     * Um ASSERT ou CHECK é cumprido? Ele é avaliado com as permissões de quem grava, para as recusas não revelarem um
+     * valor negado (quem grava pode criar uma tabela com CHECK), e reprova quando lê uma ligação negada: sem o valor,
+     * uma condição negada passaria.
+     */
+    private boolean holds(java.util.function.Supplier<AxonValue> condition) {
+        boolean[] previous = DENIED_TO_CONSTRAINT.get();
+        boolean[] denied = {false};
+        DENIED_TO_CONSTRAINT.set(denied);
+        try {
+            boolean satisfied = truthy(asDefinition(condition));
+            return satisfied && !denied[0];
+        } finally {
+            if (previous == null) {
+                DENIED_TO_CONSTRAINT.remove();
+            } else {
+                DENIED_TO_CONSTRAINT.set(previous);
+            }
+        }
+    }
+
+    private static void noteDenied() {
+        boolean[] denied = DENIED_TO_CONSTRAINT.get();
+        if (denied != null) {
+            denied[0] = true;
+        }
     }
 
     private boolean isSingleTarget(Expr from) {
@@ -4942,13 +4977,19 @@ return score;
             String other = dir.equals("out") ? "in" : "out";
             String prefix = "E|" + ns + "|" + dbName + "|" + dir + "|" + self + "|";
             for (String key : records(db).keysWithPrefix(prefix)) {
-                // kind|tabelaDoOutroLado|chaveDoOutroLado
+                // kind|tabelaDoOutroLado|chaveDoOutroLado; a chave do outro lado de uma aresta antiga pode ter |
                 String[] parts = key.substring(prefix.length()).split("\\|", 3);
-                records(db).delete(key);
-                if (parts.length == 3) {
-                    records(db).delete("E|" + ns + "|" + dbName + "|" + other + "|" + parts[1] + "|" + parts[2] + "|"
-                        + parts[0] + "|" + self);
+                if (parts.length != 3) {
+                    continue;
                 }
+                String mirror = "E|" + ns + "|" + dbName + "|" + other + "|" + parts[1] + "|" + parts[2] + "|"
+                    + parts[0] + "|" + self;
+                // sem o espelho, a chave é de outro registro: o id deste tem um | que a faz começar igual
+                if (records(db).get(mirror).isEmpty()) {
+                    continue;
+                }
+                records(db).delete(key);
+                records(db).delete(mirror);
             }
         }
     }
@@ -6907,10 +6948,18 @@ return score;
                 continue;
             }
             for (String dir : dirs) {
-                String prefix = edgePrefix(db, dir, id.asRecordId()) + kind + "|";
-                for (String key : records(db).keysWithPrefix(prefix)) {
-                    AxonValue value = edgeProperties(db, key).get(name);
-                    if (value != null && !value.isNull() && !value.isNone()) {
+                String own = edgePrefix(db, dir, id.asRecordId());
+                for (String key : records(db).keysWithPrefix(own + kind + "|")) {
+                    // tipo|tabela|chave: com outra quantidade de partes, ou outro tipo, um | no nome casou outra aresta
+                    String[] parts = key.substring(own.length()).split("\\|", -1);
+                    if (parts.length != 3 || !parts[0].equals(kind)) {
+                        continue;
+                    }
+                    Map<String, AxonValue> properties = edgeProperties(db, key);
+                    AxonValue value = properties.get(name);
+                    if (value != null && !value.isNull() && !value.isNone()
+                        && readsEdge(db, id.asRecordId(), dir, kind,
+                            new AxonValue.RecordId(parts[1], parseKeyVal(parts[2])), properties)) {
                         found.add(value);
                     }
                 }
@@ -6920,6 +6969,23 @@ return score;
             return absent;
         }
         return found.size() == 1 ? found.get(0) : AxonValue.array(found);
+    }
+
+    /**
+     * O FOR select da tabela da aresta vale para as propriedades dela. Como na leitura de uma ligação, uma política lê a
+     * aresta como ela é.
+     */
+    private boolean readsEdge(Database db, AxonValue.RecordId source, String dir, String kind,
+                              AxonValue.RecordId target, Map<String, AxonValue> properties) {
+        if (evaluatingPolicy.get() != null || INSIDE_POLICY.get() != null || !restrictsEdges(db, kind)) {
+            return true;
+        }
+        boolean out = dir.equals("out");
+        boolean allowed = edgeAllowed(out ? source : target, kind, out ? target : source, properties, "select");
+        if (!allowed) {
+            noteDenied();
+        }
+        return allowed;
     }
 
     /**
@@ -7945,9 +8011,8 @@ return score;
         for (Expr check : def.checks()) {
             java.util.Set<String> cited = new java.util.HashSet<>();
             citedFields(check, cited);
-            // a restrição é do esquema: avaliada como política, lê um registro ligado como ele é, sem a regra de quem grava
             if (record.keySet().containsAll(cited)
-                && !truthy(asPolicy(() -> evalExprInDoc(check, new Document(rid, AxonValue.object(record)))))) {
+                && !holds(() -> evalExprInDoc(check, new Document(rid, AxonValue.object(record))))) {
                 throw errorStmt(Messages.get("stmt_table_check_violation", rid.table(),
                     com.axonbase.parser.Render.expr(check)));
             }
