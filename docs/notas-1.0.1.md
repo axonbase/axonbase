@@ -1,8 +1,12 @@
 # Notas da versão 1.0.1 (rascunho)
 
-A 1.0.1 corrige quatro caminhos em que a condição de leitura de `PERMISSIONS` não era aplicada na [1.0.0](notas-1.0.0.md#limitações-de-segurança-conhecidas): a leitura por id, o `FETCH`, a leitura de um registro ligado e o `LIVE SELECT`. Corrige também uma falha de escrita que não constava nas notas da 1.0.0: `UPDATE`, `UPSERT` e `DELETE` sobre uma variável ignoravam as `PERMISSIONS`.
+A 1.0.1 corrige três problemas da 1.0.0:
 
-**Estas correções mudam o resultado de comandos que funcionavam.** Leia as [mudanças de comportamento](#mudanças-de-comportamento) antes de atualizar. O formato gravado em disco não muda.
+- quatro caminhos em que a condição de leitura de `PERMISSIONS` não era aplicada [na 1.0.0](notas-1.0.0.md#limitações-de-segurança-conhecidas): a leitura por id, o `FETCH`, a leitura de um registro ligado e o `LIVE SELECT`;
+- uma falha de escrita que não constava nas notas da 1.0.0: `UPDATE`, `UPSERT` e `DELETE` [sobre uma variável](#escrita-sobre-uma-variável) ignoravam as `PERMISSIONS`;
+- resultados errados ou incompletos em consultas e escritas que usam [índice `COLUMNAR`](#índice-columnar).
+
+**As correções de permissões mudam o resultado de comandos que funcionavam.** Leia as [mudanças de comportamento](#mudanças-de-comportamento) antes de atualizar. O formato gravado em disco não muda, e nenhum índice precisa ser reconstruído para os resultados voltarem a ficar certos.
 
 ## Escrita sobre uma variável
 
@@ -78,6 +82,41 @@ Tempo por registro lido por id, em microssegundos, mediana de três rodadas alte
 - Uma consulta com um caminho como `$x.campo` ou `a.b` deixa de varrer a tabela em várias threads quando algum `FOR select` do banco usa subconsulta, travessia de grafo ou uma função que não seja de cálculo sobre os próprios valores.
 - O `LIVE SELECT` avalia a condição uma vez por assinatura e por registro gravado (duas com `DIFF`), dentro do tempo da escrita. Esse custo não foi medido.
 
+## Índice COLUMNAR
+
+Afeta quem tem algum índice `COLUMNAR`. Todos estes defeitos já existiam na 1.0.0.
+
+| Defeito na 1.0.0 | Exemplo | O que acontece agora |
+|---|---|---|
+| A igualdade devolvia vazio ou parte das linhas para alguns valores, e falhava com erro para alguns textos longos | `WHERE v = 57755` | A consulta devolve o mesmo que a varredura da tabela |
+| Numa coluna com números e textos numéricos misturados, a igualdade só achava o tipo escrito na consulta | `WHERE v = 10` não achava a linha gravada com `'10'` quando outra tinha `10` | As duas são achadas, como na varredura |
+| Um índice em construção já atendia consultas, com as linhas indexadas até ali | Com 200.000 linhas, um `count()` que devia dar 20.000 deu 4.952, 9.401 e 14.152 | O índice só atende quando fica pronto. Até lá a consulta varre a tabela |
+| Redefinir um índice deixava consultas simultâneas usarem o antigo enquanto ele era apagado | `DEFINE INDEX` repetido sobre o mesmo índice | O antigo deixa de atender antes de perder entradas |
+
+Nos três primeiros casos, `UPDATE` e `DELETE` com o mesmo `WHERE` também deixavam linhas de fora, e um `UPSERT` podia criar um registro novo em vez de alterar o existente. A contagem de linhas das estatísticas de tabela, na API (Application Programming Interface) de administração, também vinha parcial durante a construção.
+
+### Confira os dados gravados
+
+A atualização não refaz escritas antigas. Se um `UPDATE`, `UPSERT` ou `DELETE` com `WHERE coluna = valor` rodou sobre uma coluna com índice `COLUMNAR`, procure linhas que deviam ter mudado ou saído e continuam como estavam, e registros repetidos criados por `UPSERT`. Nenhuma linha fora da condição foi alterada ou apagada, porque o `WHERE` sempre foi conferido em cada registro.
+
+### É preciso reconstruir o índice?
+
+- **Índice criado na 0.7.0 ou depois: não.** As entradas já guardam a linha e o valor, e o formato não muda.
+- **Índice criado antes da 0.7.0 e nunca recriado: recomendado.** As entradas não guardam o valor. A igualdade passa a ler a tabela, com o resultado certo e mais devagar. Para o índice voltar a ser usado, apague e crie de novo, com `DROP INDEX nome ON TABLE tabela` seguido do `DEFINE INDEX ... COLUMNAR` original. Enquanto a construção roda, as consultas varrem a tabela. Na dúvida sobre a versão em que o índice foi criado, recriar é seguro.
+
+### Desempenho
+
+A igualdade passa a ler o conteúdo das entradas do índice, e carrega só os registros que podem ter o valor. A 1.0.0 procurava o registro de toda entrada com o mesmo começo de chave, mesmo de outro valor. Numa comparação com um número, o motor também percorre as entradas de texto da mesma coluna; numa coluna só de números não há nenhuma. Nada disso foi medido.
+
+### O que continua errado
+
+| Limitação | Quando acontece | O que fazer |
+|---|---|---|
+| **Duas linhas podem receber a mesma chave no índice, e uma apaga a entrada da outra.** O `count()` e outros agregados respondidos pelo índice contam uma linha a menos, e a igualdade pode deixá-la de fora | Exige ids de texto e uma coincidência entre o fim de um valor e o começo do id. Foi reproduzido com os ids `c:sales` e `c:ales` e dois textos de 150 e 151 caracteres que diferem só no último | Não use índice `COLUMNAR` em tabela com ids de texto escolhidos por quem grava, se a contagem precisar ser exata. Recriar o índice não resolve |
+| **Nome acentuado faz toda escrita falhar** (`BufferOverflowException`) | Índice `COLUMNAR` numa tabela ou coluna com nome acentuado | Use nomes sem acento |
+
+A correção definitiva da primeira linha muda o formato da chave e exige reconstruir os índices. Ficou para uma versão futura.
+
 ## O que continua sem proteção
 
 > **A 1.0.1 não torna `PERMISSIONS` uma fronteira de isolamento completa.** Os casos abaixo foram reproduzidos nesta versão do código e já existiam na 1.0.0. Não constavam nas notas dela.
@@ -86,6 +125,8 @@ Tempo por registro lido por id, em microssegundos, mediana de três rodadas alte
 |---|---|---|
 | O `JOIN` não aplica as `PERMISSIONS` da tabela ligada | `SELECT * FROM pai JOIN t ON pai.k = t.k` | Não ofereça consultas AxonQL livres a quem não pode ler a tabela inteira |
 | A resposta de uma escrita traz o registro inteiro quando a permissão de escrita autoriza, mesmo que a de leitura negue | `UPDATE t:1 SET marca = 1` | Dê permissão de escrita só sobre registros que o usuário também pode ler |
+| **`RELATE` e `UNRELATE` não conferem `PERMISSIONS` nem Data Rules,** nem sobre os registros ligados nem na tabela da aresta. Quem pode gravar cria ou apaga arestas de qualquer registro. Se uma condição de leitura percorre o grafo, criar a aresta libera a leitura do registro negado | Com `FOR select WHERE ->visivel->grupo.nome = 'aberto'` em `doc`, basta `RELATE doc:1->visivel->grupo:aberto`, mesmo com `FOR create WHERE false` em `visivel` | Não dê papel de escrita a quem não pode ler tudo o que as condições de grafo protegem. Um `viewer` não grava arestas |
+| A travessia (`->`), `graph::connected`, `graph::path` e a resposta do `UNRELATE` mostram os ids e as ligações de registros que o usuário não pode ler. Os campos não vêm | `RETURN graph::path(pessoa:ana, pessoa:cai)` | Não ponha dado sigiloso no id do registro nem trate a existência da ligação como segredo |
 
 Continuam valendo também as [outras limitações de segurança da 1.0.0](notas-1.0.0.md#limitações-de-segurança-conhecidas), entre elas as de `SHOW SAGA TRANSACTION`, `CANCEL SAGA`, `REEMBED`, `DATABASE LINK` e consultas `banco.tabela`. E, por leitura do código, sem reprodução nesta versão: se uma conexão WebSocket se autentica de novo com uma identidade de outro banco, as assinaturas de `LIVE SELECT` já abertas continuam ligadas ao banco anterior.
 
@@ -95,6 +136,8 @@ Tudo em máquinas Linux descartáveis no GCP:
 
 - Os testes dos quatro caminhos (`ReadPermissionTest` e `LiveReadPermissionTest`) foram rodados sobre o código da 1.0.0: 33 dos 37 falham. Os outros 4 guardam comportamento que não podia mudar. Com a correção, os 37 passam.
 - Os testes da escrita por variável (`VariableWriteTargetTest`) foram rodados sem a correção: 14 dos 15 falham, e o outro confere que quem pode gravar continua gravando.
-- A suíte completa do motor passou com todas as correções: 3.049 testes, 19 pulados, nenhuma falha.
+- Os testes do índice `COLUMNAR` e de `graph::trail` (`ColumnarKeyEqualityTest`, `ColumnarBuildingIndexTest`, `ColumnarRedefineIndexTest`, `TableStatsBuildingIndexTest` e `GraphPermissionTest`) foram rodados sobre o código da 1.0.0: 14 dos 15 falham, e o outro confere que o índice pronto atende com o resultado certo. Com a correção, os 15 passam.
+- O roteiro que reproduziu os problemas na imagem publicada foi repetido contra uma imagem construída com a correção: `graph::trail` devolveu só os ids e as arestas, a igualdade acertou os 2.804 valores (45 erravam na 1.0.0) e o `count()` deu 20.000 nas 40 leituras feitas a partir da criação do índice.
+- A suíte completa do motor passou com todas as correções: 3.064 testes, 19 pulados, nenhuma falha.
 
 Ainda não foram verificados nesta versão: as suítes dos SDKs (Software Development Kits), o ponta a ponta do AxonBase Enterprise, a atualização desde a 1.0.0, o cluster em máquinas separadas e o custo do `LIVE SELECT`.
