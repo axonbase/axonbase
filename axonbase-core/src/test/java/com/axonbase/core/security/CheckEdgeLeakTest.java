@@ -59,6 +59,13 @@ class CheckEdgeLeakTest {
         }
     }
 
+    /** Nada foi lido: nulo, ausente ou lista vazia. */
+    private static void assertNothing(Datastore ds, String query, Session who) {
+        AxonValue read = ds.execute(query, who, null);
+        assertTrue(read.isNull() || read.isNone() || read.isArray() && read.asArray().isEmpty(),
+            query + " => " + read);
+    }
+
     // ------------------------------------------------------------------
     // CHECK
     // ------------------------------------------------------------------
@@ -87,6 +94,34 @@ class CheckEdgeLeakTest {
         assertTrue(accepted(ds, "CREATE pedido:1 SET g = 10", operator()));
         assertEquals(false, accepted(ds, "CREATE pedido:2 SET g = 11", operator()));
         assertEquals(false, accepted(ds, "UPDATE pedido:1 SET g = 11", operator()));
+    }
+
+    @Test
+    @DisplayName("uma condição negada não passa quando a ligação é negada a quem grava")
+    void checkNegadoNaoAbre() {
+        Datastore ds = ds("DEFINE TABLE cliente SCHEMALESS PERMISSIONS FOR select WHERE false",
+            "CREATE cliente:1 SET bloqueado = true",
+            "CREATE TABLE pedido (cliente any, CHECK (cliente.bloqueado != true))",
+            "DEFINE TABLE nota SCHEMALESS",
+            "DEFINE FIELD cliente ON TABLE nota ASSERT $value.bloqueado != true");
+        Session op = operator();
+
+        assertEquals(false, accepted(ds, "CREATE pedido:1 SET cliente = cliente:1", op));
+        assertEquals(false, accepted(ds, "CREATE nota:1 SET cliente = cliente:1", op));
+    }
+
+    @Test
+    @DisplayName("sem a ligação o CHECK e o ASSERT continuam como antes")
+    void restricaoSemLigacaoNegada() {
+        Datastore ds = ds("DEFINE TABLE cliente SCHEMALESS PERMISSIONS FOR select WHERE true",
+            "CREATE cliente:1 SET bloqueado = false",
+            "CREATE TABLE pedido (cliente any, CHECK (cliente.bloqueado != true))",
+            "DEFINE TABLE nota SCHEMALESS",
+            "DEFINE FIELD cliente ON TABLE nota ASSERT $value.bloqueado != true");
+        Session op = operator();
+
+        assertTrue(accepted(ds, "CREATE pedido:1 SET cliente = cliente:1", op));
+        assertTrue(accepted(ds, "CREATE nota:1 SET cliente = cliente:1", op));
     }
 
     // ------------------------------------------------------------------
@@ -132,9 +167,43 @@ class CheckEdgeLeakTest {
         assertEquals(false, connected(ds, "in"));
     }
 
+    @Test
+    @DisplayName("apagar um registro leva a aresta antiga cujo outro lado tem | no id")
+    void apagarLevaArestaAntigaComBarra() {
+        Datastore ds = ds("CREATE pessoa:a");
+        // como a 1.0.0 gravava: o RELATE de hoje recusa o |
+        var records = ds.findDatabase("app", "main").records();
+        records.put("E|app|main|out|pessoa|sa|segue|pessoa|sx|y", new byte[0]);
+        records.put("E|app|main|in|pessoa|sx|y|segue|pessoa|sa", new byte[0]);
+
+        ds.execute("DELETE pessoa:a", operator(), null);
+
+        assertEquals(0, records.keysWithPrefix("E|app|main|").size(), records.keysWithPrefix("E|").toString());
+    }
+
     // ------------------------------------------------------------------
     // propriedades de aresta
     // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("um | no tipo da aresta ou no id de origem não lê propriedade negada")
+    void propriedadeNegadaComNomeForjado() {
+        Datastore ds = salary("false");
+        ds.execute("CREATE emp:ana; RELATE emp:ana->salario->org:1 SET valor = 7000", local(), null);
+        Session viewer = user("emp:1", "viewer");
+
+        for (String forged : new String[] {
+            "RETURN emp:1->`salario|org`.valor",
+            "RETURN org:1<-`salario|emp`.valor",
+            "RETURN emp:'ana|salario'->org.valor",
+        }) {
+            assertNothing(ds, forged, viewer);
+        }
+        // o filtro não pode depender do valor negado: um limite que ele passa e outro que não passa dão o mesmo
+        String filtered = "SELECT id FROM emp WHERE ->`salario|org`.valor > ";
+        assertEquals(ds.execute(filtered + "1000000", viewer, null).toString(),
+            ds.execute(filtered + "1000", viewer, null).toString());
+    }
 
     private static Datastore salary(String permission) {
         return ds("CREATE emp:1; CREATE emp:2; CREATE org:1",
@@ -148,8 +217,9 @@ class CheckEdgeLeakTest {
         Datastore ds = salary("false");
         Session viewer = user("emp:1", "viewer");
 
-        assertTrue(ds.execute("RETURN emp:1->salario.valor", viewer, null).isNull());
-        assertTrue(ds.execute("RETURN org:1<-salario.valor", viewer, null).isNull());
+        assertNothing(ds, "RETURN emp:1->salario.valor", viewer);
+        // duas arestas chegam em org:1: sem nenhuma legível a leitura volta vazia
+        assertNothing(ds, "RETURN org:1<-salario.valor", viewer);
         assertEquals(0, ds.execute("SELECT * FROM emp WHERE ->salario.valor > 1000", viewer, null).asArray().size());
         // a ligação em si continua visível
         assertEquals("org:1", ds.execute("RETURN emp:1->salario->org", viewer, null).toString());
