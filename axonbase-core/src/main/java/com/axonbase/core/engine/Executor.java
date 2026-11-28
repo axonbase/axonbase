@@ -1950,7 +1950,8 @@ public final class Executor {
                 ds.auditLog(session, "UPDATE", rid.table(), rid, doc.current(), null);
                 continue;
             }
-            if (!allowed(doc, tableName(u.target()), "update")) {
+            // a tabela é a do registro: um alvo como $x não a nomeia
+            if (!allowed(doc, rid.table(), "update")) {
                 ds.auditLog(session, "UPDATE_BLOCKED", rid.table(), rid, doc.current(), null);
                 continue;
             }
@@ -1965,7 +1966,7 @@ public final class Executor {
                 applyMutate(current, u.data(), doc);
             }
             keepRecordId(current, rid, doc.initial());
-            applyFieldSchema(db, tableName(u.target()), current, true, doc.initial());
+            applyFieldSchema(db, rid.table(), current, true, doc.initial());
             injectDataRuleFields(current);
             checkConstraints(db, rid, current);
             AxonValue next = AxonValue.object(current);
@@ -2050,7 +2051,7 @@ public final class Executor {
                 ds.auditLog(session, "DELETE", rid.table(), rid, doc.current(), null);
                 continue;
             }
-            if (!allowed(doc, tableName(d.target()), "delete")) {
+            if (!allowed(doc, rid.table(), "delete")) {
                 ds.auditLog(session, "DELETE_BLOCKED", rid.table(), rid, doc.current(), null);
                 continue;
             }
