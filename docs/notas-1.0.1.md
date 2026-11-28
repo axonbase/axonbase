@@ -66,6 +66,7 @@ No `LIVE SELECT`, um `$parâmetro` do filtro ou das colunas passa a vir de quem 
 - **Apagar um registro continua removendo as arestas dele,** mesmo que `FOR delete` da tabela da aresta negue. Quem controla isso é a permissão de apagar o registro.
 - **O `CANCEL SAGA` continua desfazendo um `RELATE`** sem passar por essas condições.
 - **Um `|` num id ou tipo de aresta, aceito antes, agora é erro.** Isso vale mesmo em bancos sem `PERMISSIONS`. Uma importação que contenha uma aresta assim é recusada.
+- **Um banco com uma aresta antiga com `|` não pode ser exportado.** Já era assim na 1.0.0, com erro 500. A mensagem mostra a chave da aresta: remova-a com `UNRELATE` e exporte de novo.
 
 ### Quem é afetado pelas leituras
 
@@ -89,6 +90,10 @@ No `LIVE SELECT`, um `$parâmetro` do filtro ou das colunas passa a vir de quem 
 ### Quem usa o motor embutido
 
 O registro `LiveBus.Subscription` ganhou os componentes `variables` e `authenticated`. Código que o construa ou desmonte precisa ser ajustado.
+
+### Durante a atualização de um cluster
+
+Na troca um nó de cada vez, as correções só valem nos nós já atualizados: uma consulta segue as regras do nó que a atende, e uma escrita, as do líder. Conte com as proteções novas depois que o último nó for trocado.
 
 ## Desempenho
 
@@ -171,5 +176,8 @@ Tudo em máquinas Linux descartáveis no GCP:
 - Os testes de `RELATE` e `UNRELATE` (`RelatePermissionTest`) foram rodados sem a correção: 9 dos 12 falham, e os outros 3 guardam o que não podia mudar. Um décimo terceiro, da aresta forjada com `|`, falha mesmo com as `PERMISSIONS` aplicadas enquanto o caractere é aceito, e uma sondagem confirmou que a leitura era liberada. Com a correção, os 13 passam.
 - Os testes do índice `COLUMNAR` com nomes acentuados (`ColumnarAccentedNameTest`) foram rodados sem a correção: os 4 falham com `BufferOverflowException`. Com ela, os 4 passam.
 - A suíte completa do motor passou com todas as correções: 3.094 testes, 19 pulados, nenhuma falha.
+- As suítes dos oito SDKs (Software Development Kits) passaram contra um servidor sem autenticação. Contra um servidor com autenticação, sete passam e dois testes de integração do Java falham no login, limitação [já descrita na 1.0.0](notas-1.0.0.md).
+- A atualização de um cluster de três nós desde a 1.0.0, um nó de cada vez e com escrita contínua, passou em 10 de 10 rodadas sem escrita perdida. Os três nós rodaram na mesma máquina.
+- Um volume gravado pela imagem publicada da 1.0.0 foi aberto pela versão nova, em um nó: os índices colunares responderam certo sem reconstrução, o índice com nome acentuado passou a gravar, as arestas antigas continuaram, o `RELATE` negado pela tabela da aresta passou a ser recusado, e a exportação, a importação num banco novo e o reinício conferiram.
 
-Ainda não foram verificados nesta versão: as suítes dos SDKs (Software Development Kits), o ponta a ponta do AxonBase Enterprise, a atualização desde a 1.0.0, o cluster em máquinas separadas e o custo do `LIVE SELECT`.
+Ainda não foram verificados nesta versão: o ponta a ponta do AxonBase Enterprise, o cluster em máquinas separadas e o custo do `LIVE SELECT`.
