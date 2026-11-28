@@ -1586,7 +1586,8 @@ public final class AxonServer {
         @Override
         protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
             Session s = withNames(req);
-            if (requireAuthenticated(s, resp)) {
+            // a cópia leva todos os registros, sem aplicar PERMISSIONS: como o /import, é do administrador do banco
+            if (requireAdmin(s, resp)) {
                 return;
             }
             if (redirectWrites(req, resp)) {

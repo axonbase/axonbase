@@ -72,6 +72,8 @@ class PermissionsMissingClaimTest {
         ds.execute("DELETE doc", token(null), null);
 
         assertTrue(refused.getMessage().contains("permission denied"), refused.getMessage());
+        // a leitura por id segue as PERMISSIONS: abre a leitura para conferir o que ficou gravado
+        ds.execute("DEFINE TABLE doc SCHEMALESS PERMISSIONS FOR select WHERE true", local(), null);
         assertEquals(1L, ds.execute("RETURN doc:1.v", local(), null).asLong());
         assertEquals(2L, ds.execute("RETURN doc:2.v", local(), null).asLong());
     }

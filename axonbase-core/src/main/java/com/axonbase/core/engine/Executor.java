@@ -107,8 +107,6 @@ public final class Executor {
 
     private final Datastore ds;
     private Session session;
-    /** Sessão que responde por {@code $auth} e {@code $token} quando não é a corrente (assinante de uma live query). */
-    private Session identitySession;
     private final DatabaseLinkClient linkClient = new DatabaseLinkClient();
     private SagaLedger sagaLedger;
     /** SQL original vindo do Datastore, usado pela intercepção de AI Audit. */
@@ -997,23 +995,20 @@ public final class Executor {
             if (sub.recordKey() != null && !sub.recordKey().equals(rid.key().keyString())) {
                 continue;
             }
+            // lida uma vez: a conexão do assinante pode trocar de identidade enquanto o aviso é calculado
+            AxonValue identity = sub.owner() == null ? null : sub.owner().auth();
             // a sessão pode ter trocado de usuário depois do LIVE SELECT
-            if (sub.owner() != null && com.axonbase.core.security.Authz.hasDataRules(sub.owner().auth())) {
+            if (com.axonbase.core.security.Authz.hasDataRules(identity)) {
+                continue;
+            }
+            // quem assinou autenticado e saiu (invalidate) não recebe mais avisos
+            if (sub.authenticated() && !com.axonbase.core.security.Authz.authenticated(identity)) {
                 continue;
             }
             Document doc = new Document(rid, candidate);
             AxonValue payload;
-            // $auth e $token da consulta são os do assinante, não os de quem escreveu
-            Session previousIdentity = identitySession;
-            identitySession = sub.owner();
             try {
-                payload = asSubscriber(db, sub, () -> {
-                    if (sub.select().cond() != null && !truthy(evalExprInDoc(sub.select().cond(), doc))) {
-                        return null;
-                    }
-                    return sub.diff() && !LiveBus.DELETE.equals(action)
-                        ? diffOf(before, after) : project(sub.select(), doc);
-                });
+                payload = asSubscriber(db, sub, identity, () -> livePayload(sub, action, doc, before, after));
             } catch (com.axonbase.common.AxonError refused) {
                 if (refused.code() != -32002) {
                     throw refused;
@@ -1021,8 +1016,10 @@ public final class Executor {
                 // a consulta do assinante pediu o que não pode: ele fica sem o aviso, e a escrita vale
                 System.err.println("{\"event\":\"live_query_refused\",\"id\":\"" + sub.id() + "\"}");
                 continue;
-            } finally {
-                identitySession = previousIdentity;
+            } catch (StackOverflowError recursive) {
+                // uma permissão que se chama sem fim não pode desfazer a escrita de outra sessão
+                System.err.println("{\"event\":\"live_query_permission_failed\",\"id\":\"" + sub.id() + "\"}");
+                continue;
             }
             if (payload == null) {
                 continue;
@@ -1038,29 +1035,61 @@ public final class Executor {
         }
     }
 
-    /**
-     * O filtro e as colunas de um LIVE são de quem assinou, mas são calculados durante a escrita de outra sessão: valem
-     * com a identidade do assinante e só leem o banco da tabela.
-     */
-    private AxonValue asSubscriber(Database db, LiveBus.Subscription sub,
-                                   java.util.function.Supplier<AxonValue> work) {
-        AxonValue writerAuth = session.auth();
-        String writerNamespace = session.namespace();
-        String writerDatabase = session.database();
-        session.namespace(db.ns());
-        session.database(db.db());
-        if (sub.owner() != null) {
-            session.auth(sub.owner().auth());
+    /** O que o assinante recebe de uma mudança, ou {@code null} quando ela não é para ele. */
+    private AxonValue livePayload(LiveBus.Subscription sub, String action, Document doc,
+                                  AxonValue before, AxonValue after) {
+        // as PERMISSIONS vêm antes do filtro, que assim não é avaliado sobre um registro negado
+        if (!subscriberReads(sub, doc)) {
+            return null;
         }
-        SagaCompensation compensation = session.compensation();
-        session.compensation(null);
+        if (sub.select().cond() != null && !truthy(evalExprInDoc(sub.select().cond(), doc))) {
+            return null;
+        }
+        if (!sub.diff() || LiveBus.DELETE.equals(action)) {
+            return project(sub.select(), doc);
+        }
+        // um estado anterior que o assinante não podia ler não serve de base ao diff
+        boolean readable = before != null && before.isObject()
+            && subscriberReads(sub, new Document(doc.id(), before));
+        return diffOf(readable ? before : null, after);
+    }
+
+    /** As PERMISSIONS de leitura valem para o aviso. Uma condição que falha nega o aviso e não desfaz a escrita. */
+    private boolean subscriberReads(LiveBus.Subscription sub, Document doc) {
+        try {
+            return allowed(doc, sub.table(), "select");
+        } catch (RuntimeException failed) {
+            if (failed instanceof com.axonbase.common.AxonError error && error.code() == QueryContext.CANCELLED) {
+                throw error;
+            }
+            System.err.println("{\"event\":\"live_query_permission_failed\",\"id\":\"" + sub.id() + "\"}");
+            return false;
+        }
+    }
+
+    /**
+     * O filtro e as colunas de um LIVE são de quem assinou, mas são calculados durante a escrita de outra sessão. Valem
+     * numa sessão própria do aviso, com a identidade e as variáveis do assinante, que só lê o banco da tabela. A sessão
+     * de quem grava não é alterada: outra thread pode estar lendo a identidade dela para avaliar as assinaturas dela.
+     */
+    private AxonValue asSubscriber(Database db, LiveBus.Subscription sub, AxonValue identity,
+                                   java.util.function.Supplier<AxonValue> work) {
+        Session writer = session;
+        Session view = new Session(db.ns(), db.db());
+        // o aviso enxerga o que a escrita em curso já fez
+        view.tx(writer.tx());
+        view.auth(identity);
+        sub.variables().forEach(view.vars()::set);
+        // um resultado guardado vale para quem o calculou: o aviso não reaproveita o de quem grava nem o de outro
+        Map<Expr.SubQuery, AxonValue> writerCache = new java.util.IdentityHashMap<>(subqueryCache);
+        subqueryCache.clear();
+        session = view;
         try {
             return asDefinition(work);
         } finally {
-            session.compensation(compensation);
-            session.auth(writerAuth);
-            session.namespace(writerNamespace);
-            session.database(writerDatabase);
+            session = writer;
+            subqueryCache.clear();
+            subqueryCache.putAll(writerCache);
         }
     }
 
@@ -1753,8 +1782,7 @@ public final class Executor {
             }
             if (present && value != null && fd.assertExpr() != null && !compensating) {
                 AxonValue asserted = value;
-                AxonValue ok = asDefinition(() -> evalWithValue(fd.assertExpr(), asserted));
-                if (!truthy(ok)) {
+                if (!holds(() -> evalWithValue(fd.assertExpr(), asserted))) {
                     throw AxonError.internal(Messages.get("stmt_assert_failed", fieldName, value));
                 }
             }
@@ -1921,7 +1949,8 @@ public final class Executor {
                 ds.auditLog(session, "UPDATE", rid.table(), rid, doc.current(), null);
                 continue;
             }
-            if (!allowed(doc, tableName(u.target()), "update")) {
+            // a tabela é a do registro: um alvo como $x não a nomeia
+            if (!allowed(doc, rid.table(), "update")) {
                 ds.auditLog(session, "UPDATE_BLOCKED", rid.table(), rid, doc.current(), null);
                 continue;
             }
@@ -1936,7 +1965,7 @@ public final class Executor {
                 applyMutate(current, u.data(), doc);
             }
             keepRecordId(current, rid, doc.initial());
-            applyFieldSchema(db, tableName(u.target()), current, true, doc.initial());
+            applyFieldSchema(db, rid.table(), current, true, doc.initial());
             injectDataRuleFields(current);
             checkConstraints(db, rid, current);
             AxonValue next = AxonValue.object(current);
@@ -2021,7 +2050,7 @@ public final class Executor {
                 ds.auditLog(session, "DELETE", rid.table(), rid, doc.current(), null);
                 continue;
             }
-            if (!allowed(doc, tableName(d.target()), "delete")) {
+            if (!allowed(doc, rid.table(), "delete")) {
                 ds.auditLog(session, "DELETE_BLOCKED", rid.table(), rid, doc.current(), null);
                 continue;
             }
@@ -2412,7 +2441,9 @@ public final class Executor {
                 // a busca híbrida já pontuou os documentos
                 applySearchScores(sel, docs);
             }
-            docs.removeIf(doc -> sel.from() != null && !allowed(doc, tableName(sel.from()), "select"));
+            if (sel.from() != null) {
+                removeDenied(docs, sel.from());
+            }
         }
         boolean joined = !sel.joins().isEmpty();
         if (joined) {
@@ -2553,6 +2584,14 @@ public final class Executor {
             rows.add(ShardPartial.row(d.id().key().keyString(), keys, row));
         }
         return ShardPartial.rows(rows);
+    }
+
+    /** Retira as linhas de uma fonte do FROM ou de um JOIN que a condição de leitura de PERMISSIONS nega. */
+    private void removeDenied(List<Document> docs, Expr source) {
+        String named = tableName(source);
+        // $id ou [ids] não nomeia a tabela: vale a de cada registro lido, salvo dentro de uma política
+        boolean perRecord = named.isEmpty() && INSIDE_POLICY.get() == null;
+        docs.removeIf(doc -> !allowed(doc, perRecord ? doc.id().table() : named, "select"));
     }
 
     private boolean masksColumns() {
@@ -2736,9 +2775,42 @@ public final class Executor {
         if (def != null && def.permissions() != null && !isPureRowExpr(def.permissions().select())) {
             return false;
         }
+        // um caminho como $x.campo pode ler um registro ligado, e essa leitura avalia as PERMISSIONS da tabela dele. As
+        // threads da varredura não herdam a marca de política, que suspende essas permissões
+        if (followsPath(sel) && (INSIDE_POLICY.get() != null
+            || db().catalog().tables().stream().anyMatch(Executor::impureSelectPermission))) {
+            return false;
+        }
         return sel.fields().stream().allMatch(Executor::isPureRowExpr)
             && sel.group().stream().allMatch(Executor::isPureRowExpr)
             && sel.orders().stream().allMatch(o -> isPureRowExpr(o.field()));
+    }
+
+    private static boolean impureSelectPermission(Catalog.TableDef def) {
+        return def.permissions() != null && !isPureRowExpr(def.permissions().select());
+    }
+
+    private static boolean followsPath(Statement.Select sel) {
+        return hasPath(sel.cond()) || hasPath(sel.having())
+            || sel.fields().stream().anyMatch(Executor::hasPath)
+            || sel.group().stream().anyMatch(Executor::hasPath)
+            || sel.orders().stream().anyMatch(o -> hasPath(o.field()));
+    }
+
+    /** Há um caminho {@code base.campo} na expressão; vale para as formas que {@link #isPureRowExpr} aceita. */
+    private static boolean hasPath(Expr e) {
+        return switch (e) {
+            case null -> false;
+            case Expr.Idiom i -> true;
+            case Expr.Alias a -> hasPath(a.expr());
+            case Expr.Unary u -> hasPath(u.operand());
+            case Expr.Cast c -> hasPath(c.operand());
+            case Expr.Binary b -> hasPath(b.left()) || hasPath(b.right());
+            case Expr.ArrayLit a -> a.items().stream().anyMatch(Executor::hasPath);
+            case Expr.ObjectLit o -> o.entries().stream().anyMatch(en -> hasPath(en.value()));
+            case Expr.Call c -> c.args().stream().anyMatch(Executor::hasPath);
+            default -> false;
+        };
     }
 
     /** Expressão sem subquery, sem acesso ao armazenamento e sem efeito colateral: segura para várias threads. */
@@ -2987,6 +3059,11 @@ public final class Executor {
         String innerKey = lastFieldName(join.right());
         List<Document> inner = new ArrayList<>(dbDocs(db, join.source()));
         applyDataRulesFilter(inner);
+        // numa política a tabela ligada é lida como ela é, como nas ligações: sem isso uma condição que cruze a própria
+        // tabela entraria em recursão
+        if (INSIDE_POLICY.get() == null) {
+            removeDenied(inner, join.source());
+        }
         boolean masking = masksColumns();
         List<Document> out = new ArrayList<>();
         for (Document lo : outer) {
@@ -4414,7 +4491,7 @@ return score;
             case PS_GEO, PS_GEO_KNN -> geoSourceDocs(db, sel, () -> fullScanDocs(db, sel));
             case PS_VECTOR -> vectorSourceDocs(db, sel, () -> fullScanDocs(db, sel));
             case PS_HYBRID -> hybridSourceDocs(db, sel, hybridSearch(sel));
-            case PS_COLUMNAR -> columnarSourceDocs(db, sel);
+            case PS_COLUMNAR -> columnarSourceDocs(db, sel, () -> fullScanDocs(db, sel));
             default -> fullScanDocs(db, sel);
         };
         return docs.size();
@@ -4576,16 +4653,64 @@ return score;
     private AxonValue fetchOne(AxonValue.RecordId rid) {
         try {
             Document doc = loadDoc(db(), new RecordId(rid.table(), rid.key() instanceof AxonValue ? (AxonValue) rid.key() : keyOf(rid.key())));
-            if (doc == null) {
-                return null;
-            }
-            if (evaluatingPolicy.get() != null || !com.axonbase.core.security.Authz.hasDataRules(session.auth())) {
-                return doc.current();
-            }
-            // acesso por id e FETCH: registro oculto não aparece e o visível vem mascarado
-            return dataRuleFilter(doc) ? applyDataRuleMask(doc.current()) : null;
+            return doc == null ? null : visibleRecord(doc);
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    /**
+     * O registro como o usuário o lê por id, FETCH ou ligação, ou {@code null} quando as PERMISSIONS de leitura ou uma
+     * Data Rule o escondem; o visível vem mascarado. Ao avaliar uma permissão ou regra, a ligação lê o registro como
+     * ele é.
+     */
+    private AxonValue visibleRecord(Document doc) {
+        if (evaluatingPolicy.get() != null) {
+            return doc.current();
+        }
+        // numa subconsulta ou função chamada pela política, as PERMISSIONS não voltam a ser aplicadas à ligação
+        if (INSIDE_POLICY.get() == null && !allowed(doc, doc.id().table(), "select")) {
+            noteDenied();
+            return null;
+        }
+        if (!com.axonbase.core.security.Authz.hasDataRules(session.auth())) {
+            return doc.current();
+        }
+        if (!dataRuleFilter(doc)) {
+            noteDenied();
+            return null;
+        }
+        return applyDataRuleMask(doc.current());
+    }
+
+    /** Marcado quando uma restrição lê o que é negado a quem grava; {@code null} fora de uma restrição. */
+    private static final ThreadLocal<boolean[]> DENIED_TO_CONSTRAINT = new ThreadLocal<>();
+
+    /**
+     * Um ASSERT ou CHECK é cumprido? Ele é avaliado com as permissões de quem grava, para as recusas não revelarem um
+     * valor negado (quem grava pode criar uma tabela com CHECK), e reprova quando lê uma ligação negada: sem o valor,
+     * uma condição negada passaria.
+     */
+    private boolean holds(java.util.function.Supplier<AxonValue> condition) {
+        boolean[] previous = DENIED_TO_CONSTRAINT.get();
+        boolean[] denied = {false};
+        DENIED_TO_CONSTRAINT.set(denied);
+        try {
+            boolean satisfied = truthy(asDefinition(condition));
+            return satisfied && !denied[0];
+        } finally {
+            if (previous == null) {
+                DENIED_TO_CONSTRAINT.remove();
+            } else {
+                DENIED_TO_CONSTRAINT.set(previous);
+            }
+        }
+    }
+
+    private static void noteDenied() {
+        boolean[] denied = DENIED_TO_CONSTRAINT.get();
+        if (denied != null) {
+            denied[0] = true;
         }
     }
 
@@ -4705,6 +4830,7 @@ return score;
         if (from.isRecordId() && to.isRecordId()) {
             AxonValue.RecordId fromR = from.asRecordId();
             AxonValue.RecordId toR = to.asRecordId();
+            refuseSeparator(fromR, kind, toR);
             // o tipo da aresta passa a existir no catálogo (como DEFINE TABLE tipo SCHEMALESS), que é por onde
             // INFO FOR DATABASE e a página Relations graph do Enterprise descobrem as arestas de um banco
             if (Datastore.PLAIN_NAME.matcher(kind).matches()) {
@@ -4714,6 +4840,15 @@ return score;
             Map<String, AxonValue> properties = new LinkedHashMap<>(assigned);
             properties.remove("in");
             properties.remove("out");
+            if (restrictsEdges(db, kind)) {
+                // aresta nova pede FOR create sobre o que vai ser gravado; numa que existe, FOR update sobre o atual
+                String outKey = edgeKey(db, "out", fromR, kind, toR);
+                boolean exists = records(db).get(outKey).isPresent();
+                if (!edgeAllowed(fromR, kind, toR, exists ? edgeProperties(db, outKey) : properties,
+                        exists ? "update" : "create")) {
+                    throw errorStmt("permission denied");
+                }
+            }
             String sagaCorr = sagaCorrelation();
             if (sagaCorr != null) {
                 recordEdgeStep(sagaCorr, db, fromR, kind, toR);
@@ -4747,7 +4882,7 @@ return score;
         }
         AxonValue.RecordId f = from.asRecordId();
         if (to != null) {
-            if (removeEdge(db, f, kind, to.asRecordId())) {
+            if (unrelate(db, f, kind, to.asRecordId())) {
                 removed.add(edgeValue(from, to));
             }
             return AxonValue.array(removed);
@@ -4759,7 +4894,7 @@ return score;
                 continue;
             }
             AxonValue target = AxonValue.record(parts[0], parseKeyVal(parts[1]));
-            if (removeEdge(db, f, kind, target.asRecordId())) {
+            if (unrelate(db, f, kind, target.asRecordId())) {
                 removed.add(edgeValue(from, target));
             }
         }
@@ -4771,6 +4906,49 @@ return score;
         edge.put("in", from);
         edge.put("out", to);
         return AxonValue.object(edge);
+    }
+
+    /**
+     * A chave da aresta separa as partes com {@code |}, sem escapar: um {@code |} dentro de uma delas faria a aresta
+     * ser lida como outra, inclusive de uma tabela cujas PERMISSIONS negam criá-la. O CANCEL de uma SAGA repõe o que
+     * já existia.
+     */
+    private void refuseSeparator(AxonValue.RecordId from, String kind, AxonValue.RecordId to) {
+        if (compensates(kind)) {
+            return;
+        }
+        for (String part : new String[] {from.table(), keyToken(from.key()), kind, to.table(), keyToken(to.key())}) {
+            if (part.indexOf('|') >= 0) {
+                throw errorStmt(Messages.get("stmt_relate_separator", part));
+            }
+        }
+    }
+
+    /** Remove a aresta se FOR delete da tabela dela permitir. A negada fica, como um registro no DELETE. */
+    private boolean unrelate(Database db, AxonValue.RecordId from, String kind, AxonValue.RecordId to) {
+        if (restrictsEdges(db, kind)) {
+            String outKey = edgeKey(db, "out", from, kind, to);
+            if (records(db).get(outKey).isEmpty()
+                || !edgeAllowed(from, kind, to, edgeProperties(db, outKey), "delete")) {
+                return false;
+            }
+        }
+        return removeEdge(db, from, kind, to);
+    }
+
+    /** A tabela da aresta tem PERMISSIONS: sem elas o RELATE e o UNRELATE não precisam ler a aresta antes. */
+    private boolean restrictsEdges(Database db, String kind) {
+        Catalog.TableDef def = db.catalog().table(kind);
+        return def != null && def.permissions() != null;
+    }
+
+    /** As PERMISSIONS da tabela da aresta; a condição enxerga {@code in}, {@code out} e as propriedades. */
+    private boolean edgeAllowed(AxonValue.RecordId from, String kind, AxonValue.RecordId to,
+                                Map<String, AxonValue> properties, String action) {
+        Map<String, AxonValue> edge = new LinkedHashMap<>(properties);
+        edge.put("in", AxonValue.record(from.table(), from.key()));
+        edge.put("out", AxonValue.record(to.table(), to.key()));
+        return allowed(new Document(new RecordId(kind, AxonValue.str("")), AxonValue.object(edge)), kind, action);
     }
 
     /** Apaga a chave de saída e o espelho de entrada; {@code true} se a aresta existia. */
@@ -4799,13 +4977,19 @@ return score;
             String other = dir.equals("out") ? "in" : "out";
             String prefix = "E|" + ns + "|" + dbName + "|" + dir + "|" + self + "|";
             for (String key : records(db).keysWithPrefix(prefix)) {
-                // kind|tabelaDoOutroLado|chaveDoOutroLado
+                // kind|tabelaDoOutroLado|chaveDoOutroLado; a chave do outro lado de uma aresta antiga pode ter |
                 String[] parts = key.substring(prefix.length()).split("\\|", 3);
-                records(db).delete(key);
-                if (parts.length == 3) {
-                    records(db).delete("E|" + ns + "|" + dbName + "|" + other + "|" + parts[1] + "|" + parts[2] + "|"
-                        + parts[0] + "|" + self);
+                if (parts.length != 3) {
+                    continue;
                 }
+                String mirror = "E|" + ns + "|" + dbName + "|" + other + "|" + parts[1] + "|" + parts[2] + "|"
+                    + parts[0] + "|" + self;
+                // sem o espelho, a chave é de outro registro: o id deste tem um | que a faz começar igual
+                if (records(db).get(mirror).isEmpty()) {
+                    continue;
+                }
+                records(db).delete(key);
+                records(db).delete(mirror);
             }
         }
     }
@@ -5062,6 +5246,8 @@ return score;
         try {
             if (previous != null && (previous.search() || previous.geo() || previous.columnar() || previous.vector()
                 || (previous.unique() && !sameUnique))) {
+                // a consulta não espera o indexLock: o índice antigo deixa de atendê-la antes de perder entradas
+                previous.markBuilding();
                 purgeIndexEntries(db, di.table(), previous);
             }
             records(db).put(marker, new byte[]{1});
@@ -6267,17 +6453,31 @@ return score;
     /** Ligado enquanto o motor avalia regras e permissões: ali a travessia de um link lê o registro como ele é. */
     private final ThreadLocal<Boolean> evaluatingPolicy = new ThreadLocal<>();
 
+    /**
+     * Como {@link #evaluatingPolicy}, mas vale para a thread inteira, inclusive os executores das subconsultas e
+     * funções que a política chama. Só suspende as PERMISSIONS na leitura de ligações: sem isso, uma condição que lê a
+     * própria tabela por id entraria em recursão.
+     */
+    private static final ThreadLocal<Boolean> INSIDE_POLICY = new ThreadLocal<>();
+
     private AxonValue asPolicy(java.util.function.Supplier<AxonValue> work) {
         Boolean previous = evaluatingPolicy.get();
+        Boolean outer = INSIDE_POLICY.get();
         evaluatingPolicy.set(Boolean.TRUE);
+        INSIDE_POLICY.set(Boolean.TRUE);
         try {
             return asDefinition(work);
         } finally {
-            if (previous == null) {
-                evaluatingPolicy.remove();
-            } else {
-                evaluatingPolicy.set(previous);
-            }
+            restore(evaluatingPolicy, previous);
+            restore(INSIDE_POLICY, outer);
+        }
+    }
+
+    private static void restore(ThreadLocal<Boolean> flag, Boolean previous) {
+        if (previous == null) {
+            flag.remove();
+        } else {
+            flag.set(previous);
         }
     }
 
@@ -6668,8 +6868,7 @@ return score;
 
     /** Resolvedor único de parâmetros, ou {@code null} quando não há valor. */
     private AxonValue parameter(String name) {
-        Session source = identitySession != null && Session.isIdentityVariable(name) ? identitySession : session;
-        return source.parameter(name);
+        return session.parameter(name);
     }
 
     private AxonValue eval(Expr e) {
@@ -6749,10 +6948,18 @@ return score;
                 continue;
             }
             for (String dir : dirs) {
-                String prefix = edgePrefix(db, dir, id.asRecordId()) + kind + "|";
-                for (String key : records(db).keysWithPrefix(prefix)) {
-                    AxonValue value = edgeProperties(db, key).get(name);
-                    if (value != null && !value.isNull() && !value.isNone()) {
+                String own = edgePrefix(db, dir, id.asRecordId());
+                for (String key : records(db).keysWithPrefix(own + kind + "|")) {
+                    // tipo|tabela|chave: com outra quantidade de partes, ou outro tipo, um | no nome casou outra aresta
+                    String[] parts = key.substring(own.length()).split("\\|", -1);
+                    if (parts.length != 3 || !parts[0].equals(kind)) {
+                        continue;
+                    }
+                    Map<String, AxonValue> properties = edgeProperties(db, key);
+                    AxonValue value = properties.get(name);
+                    if (value != null && !value.isNull() && !value.isNone()
+                        && readsEdge(db, id.asRecordId(), dir, kind,
+                            new AxonValue.RecordId(parts[1], parseKeyVal(parts[2])), properties)) {
                         found.add(value);
                     }
                 }
@@ -6762,6 +6969,23 @@ return score;
             return absent;
         }
         return found.size() == 1 ? found.get(0) : AxonValue.array(found);
+    }
+
+    /**
+     * O FOR select da tabela da aresta vale para as propriedades dela. Como na leitura de uma ligação, uma política lê a
+     * aresta como ela é.
+     */
+    private boolean readsEdge(Database db, AxonValue.RecordId source, String dir, String kind,
+                              AxonValue.RecordId target, Map<String, AxonValue> properties) {
+        if (evaluatingPolicy.get() != null || INSIDE_POLICY.get() != null || !restrictsEdges(db, kind)) {
+            return true;
+        }
+        boolean out = dir.equals("out");
+        boolean allowed = edgeAllowed(out ? source : target, kind, out ? target : source, properties, "select");
+        if (!allowed) {
+            noteDenied();
+        }
+        return allowed;
     }
 
     /**
@@ -7450,8 +7674,10 @@ return score;
         for (Hop h : hops) {
             Map<String, AxonValue> row = new LinkedHashMap<>();
             Document doc = loadDoc(db, new RecordId(h.node().table(), h.node().key() instanceof AxonValue kv ? kv : keyOf(h.node().key())));
-            if (doc != null && doc.current() != null && doc.current().isObject()) {
-                row.putAll(doc.current().asObject());
+            // o caminho mostra o nó; os campos dele só vêm se o usuário puder ler o registro
+            AxonValue record = doc == null || doc.current() == null ? null : visibleRecord(doc);
+            if (record != null && record.isObject()) {
+                row.putAll(record.asObject());
             }
             row.put("id", AxonValue.record(h.node().table(), h.node().key()));
             rows.add(row);
@@ -7598,7 +7824,6 @@ return score;
         }
         try {
             Executor sub = new Executor(ds);
-            sub.identitySession = identitySession;
             // as variáveis já estão na sessão: nada a repassar
             return sub.execute(sq.query(), session, null);
         } finally {
@@ -7786,9 +8011,8 @@ return score;
         for (Expr check : def.checks()) {
             java.util.Set<String> cited = new java.util.HashSet<>();
             citedFields(check, cited);
-            // a restrição é do esquema: avaliada como política, lê um registro ligado como ele é, sem a regra de quem grava
             if (record.keySet().containsAll(cited)
-                && !truthy(asPolicy(() -> evalExprInDoc(check, new Document(rid, AxonValue.object(record)))))) {
+                && !holds(() -> evalExprInDoc(check, new Document(rid, AxonValue.object(record))))) {
                 throw errorStmt(Messages.get("stmt_table_check_violation", rid.table(),
                     com.axonbase.parser.Render.expr(check)));
             }
@@ -8340,7 +8564,8 @@ return score;
         Catalog.TableDef def = db.catalog().table(table);
         if (def == null) return null;
         for (Catalog.IndexDef idx : def.indexes().values()) {
-            if (!idx.columnar()) continue;
+            // em construção, o índice só tem parte das linhas
+            if (!idx.columnar() || !idx.ready()) continue;
             if (sel.cond() instanceof Expr.Binary eq && eq.op() == Expr.BinaryOp.EQ
                 && eq.left() instanceof Expr.Ident && idx.columns().contains(((Expr.Ident) eq.left()).name())) {
                 return idx;
@@ -8491,10 +8716,6 @@ return score;
         aggregation.accept(doc);
     }
 
-    private List<Document> columnarSourceDocs(Database db, Statement.Select sel) {
-        return columnarSourceDocs(db, sel, List::of);
-    }
-
     private List<Document> columnarSourceDocs(Database db, Statement.Select sel, java.util.function.Supplier<List<Document>> fallback) {
         return columnarSourceDocs(db, sel, null, fallback);
     }
@@ -8515,24 +8736,28 @@ return score;
             && eq.right() instanceof Expr.Literal lit) {
             String col = field.name();
             AxonValue value = lit.value();
-            String prefix = com.axonbase.core.storage.ColumnarIndex.columnPrefix(
-                db.ns(), db.db(), table, index.name(), col);
-            String exactPrefix = com.axonbase.core.storage.ColumnarIndex.columnKey(
-                db.ns(), db.db(), table, index.name(), col, value,
-                new RecordId(table, com.axonbase.value.AxonValue.str("")));
-            exactPrefix = exactPrefix.substring(0, exactPrefix.length() - 1);
-            int prefixLen = prefix.length();
             List<Document> docs = new ArrayList<>();
-            int[] candidates = {0};
-            records(db).scanPrefix(exactPrefix, key -> {
-                byte[] keyBytes = key.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                int encodedLen = com.axonbase.core.storage.ColumnarIndex.encodedDataLength(keyBytes, prefixLen);
-                String rowKey = com.axonbase.core.storage.ColumnarIndex.extractRowKey(key, prefixLen, encodedLen);
-                Document doc = loadDoc(db, new RecordId(table, parseKey(rowKey)));
+            boolean[] found = {false};
+            boolean[] unreadable = {false};
+            boolean[] full = {false};
+            // a chave é texto montado a partir de bytes, com perda: o prefixo alcança também outros valores, e dela
+            // não se tira a linha. A linha e o valor vêm do conteúdo da entrada, gravado sem perda
+            java.util.function.BiPredicate<String, byte[]> visit = (key, bytes) -> {
+                QueryContext.checkCancelled();
+                com.axonbase.core.storage.ColumnarIndex.Entry entry =
+                    com.axonbase.core.storage.ColumnarIndex.decodeEntry(bytes);
+                if (entry == null) {
+                    unreadable[0] = true;
+                    return false;
+                }
+                if (com.axonbase.core.storage.ColumnarIndex.certainlyDiffers(entry.value(), value)) {
+                    return true;
+                }
+                Document doc = loadDoc(db, new RecordId(table, parseKey(entry.rowKey())));
                 if (doc == null) {
                     return true;
                 }
-                candidates[0]++;
+                found[0] = true;
                 if (window == null) {
                     docs.add(doc);
                     return true;
@@ -8540,10 +8765,19 @@ return score;
                 if (window.accepts().test(doc)) {
                     docs.add(doc);
                 }
-                return docs.size() < window.wanted();
-            });
-            // sem nenhuma entrada no índice a consulta cai na varredura; entradas que o WHERE descarta valem como resposta vazia
-            return candidates[0] == 0 ? fallback.get() : docs;
+                full[0] = docs.size() >= window.wanted();
+                return !full[0];
+            };
+            for (String start : com.axonbase.core.storage.ColumnarIndex.equalityPrefixes(
+                    db.ns(), db.db(), table, index.name(), col, value)) {
+                records(db).scanEntries(start, visit);
+                if (full[0] || unreadable[0]) {
+                    break;
+                }
+            }
+            // vale a varredura quando nenhuma linha tem o valor no índice ou há entrada sem conteúdo (índice criado
+            // antes da 0.7.0); linhas que o WHERE descarta valem como resposta vazia
+            return unreadable[0] || !found[0] ? fallback.get() : docs;
         }
 
         return fallback.get();
