@@ -49,3 +49,44 @@ Os itens abaixo foram achados por leitura do código, sem reprodução, e já ex
 | Uma função `SECURITY DEFINER` troca a identidade na própria sessão | Numa conexão WebSocket com prazo de consulta, o pedido seguinte pode correr enquanto a função anterior ainda roda |
 
 Continuam valendo as [limitações listadas na 1.0.1](notas-1.0.1.md#o-que-continua-sem-proteção).
+
+## Desempenho
+
+Medido em máquinas `n2-standard-8` do GCP (Google Cloud Platform), sobre o código da 1.0.2. A 1.0.3 não altera os caminhos de escrita medidos e não foi medida de novo.
+
+Comparação com a 1.0.1 na mesma máquina, cinco rodadas alternadas, mediana:
+
+| Medida | 1.0.1 | 1.0.2 | Variação |
+|---|---|---|---|
+| Ingestão, 1 thread (operações por segundo) | 54.852 | 53.782 | -2,0% |
+| Ingestão, 8 threads (operações por segundo) | 148.198 | 149.894 | +1,1% |
+| `WHERE` sem índice com `LIMIT 10` (milissegundos) | 159,7 | 158,5 | -0,8% |
+| `ORDER BY` com `LIMIT 10` (milissegundos) | 160,8 | 160,5 | -0,2% |
+| Busca dos 20 mais próximos, 4 threads (operações por segundo) | 2.039 | 2.017 | -1,1% |
+
+Portões de cluster, com três nós em máquinas separadas, execução oficial:
+
+| Portão | Meta | Resultado |
+|---|---|---|
+| Escrita no modo padrão sobre o modo `always`, 64 escritores | ao menos 0,60 | 0,78 em chave e valor, 0,80 em AxonQL |
+| Leitura nos três nós sobre um nó | ao menos 2,5 vezes | 2,66 vezes |
+| Entrada de um nó novo com 10 GB | até 900 s, sem parar escritas por mais de 1.000 ms | 95,6 s, maior intervalo de 37 ms, mesmos dados |
+
+## Validação
+
+Tudo em máquinas Linux descartáveis no GCP:
+
+- Os testes de origem dos casos (`AuditCaseOriginTest`) foram rodados sem a correção: os 5 primeiros falharam. Os 2 acrescentados depois da revisão, e o teste do `CANCEL`, também falharam antes da correção. O da rota `/table` (`TableRouteRefusalTest`) também.
+- A espera pela releitura do catálogo não tem teste próprio.
+- Uma segunda revisão independente, sobre o código da 1.0.2 com a correção da auditoria, não achou defeito crítico ou alto. Os ajustes que ela motivou não passaram por uma terceira revisão.
+- A imagem publicada da 1.0.2 passou por 96 verificações com um token de um banco de dados e papel `viewer`, por HTTP (HyperText Transfer Protocol), RPC (Remote Procedure Call), WebSocket, exportação, importação, GraphQL, MCP (Model Context Protocol) e gestão do servidor, sem vazamento nem alteração.
+
+Sobre o código publicado, com o número 1.0.3:
+
+- A suíte completa do motor passou: 3.187 testes, 19 pulados, nenhuma falha.
+- As suítes dos oito SDKs (Software Development Kits) passaram contra um servidor sem autenticação, e os manifestos conferem.
+- A atualização de um cluster de três nós desde a 1.0.2, um nó de cada vez e com escrita contínua, passou em 10 de 10 rodadas sem escrita perdida. Os três nós rodaram na mesma máquina.
+- Um volume gravado pela imagem publicada da 1.0.2 foi aberto pela versão nova, em um nó, e a exportação, a importação num banco de dados novo e o reinício conferiram.
+- O ponta a ponta do AxonBase Enterprise 0.11.0, na execução oficial, passou: restauração a um instante com 8 verificações, backup em cluster com 13 e restauração física com 4, nenhuma falha.
+
+Ainda não foram verificados: os portões de shards e de resiliência.
