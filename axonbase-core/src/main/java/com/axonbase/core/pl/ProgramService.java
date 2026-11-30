@@ -593,6 +593,8 @@ public final class ProgramService {
         boolean savedReadOnly = session.readOnlyCall();
         // a classificação do SQL em db.* olha só a primeira camada: subconsultas são barradas na execução
         session.readOnlyCall(savedReadOnly || !writable);
+        // antes de trocar a identidade: DEFINER não tira de quem chama a restrição de somente leitura
+        boolean heldReadOnly = session.holdReadOnly();
         try {
             if (def.definer()) {
                 session.auth(def.owner());
@@ -615,6 +617,7 @@ public final class ProgramService {
             level[0]--;
             session.readOnlyCall(savedReadOnly);
             session.auth(savedAuth);
+            session.releaseReadOnly(heldReadOnly);
             session.namespace(savedNs);
             session.database(savedDb);
             if (handle != null) {

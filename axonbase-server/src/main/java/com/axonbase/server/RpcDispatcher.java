@@ -724,6 +724,11 @@ public final class RpcDispatcher {
                 }
             }
             case "kill" -> {
+                if (session.readOnly()) {
+                    error = Messages.get("session_read_only");
+                    errorCode = -32002;
+                    break;
+                }
                 AxonValue kp = obj.get("params");
                 if (kp == null || !kp.isArray() || kp.asArray().isEmpty()) {
                     error = Messages.get("rpc_kill_parameters_required");

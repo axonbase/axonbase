@@ -94,6 +94,12 @@ public final class WsRpcServlet extends JettyWebSocketServlet {
                 framesReceived, framesSent, responseTimeNanos, responseCount,
                 queryErrors, notLeaderErrors, queryTimeoutMs, executor);
             endpoint.activity(activity);
+            // o teto de papel vem no pedido de abertura e vale para a conexão inteira (o filtro já recusou valor inválido)
+            com.axonbase.core.security.Authz.Role cap =
+                AxonServer.parseRoleCap(req.getHeader(AxonServer.ROLE_CAP_HEADER));
+            if (cap != null) {
+                endpoint.session.roleCap(cap);
+            }
             return endpoint;
         });
     }

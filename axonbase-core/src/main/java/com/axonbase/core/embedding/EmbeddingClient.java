@@ -50,6 +50,10 @@ public final class EmbeddingClient {
     private final HttpClient http;
     private final Function<String, String> env;
     private final Semaphore slots;
+    /** Vagas das consultas de sessões somente leitura: não disputam com as de quem grava. */
+    private final Semaphore readSlots;
+    private final int readMaxTexts;
+    private final int readMaxChars;
     private final Sleeper sleeper;
     private final long baseWaitMillis;
     private final Map<String, double[]> cache = new LinkedHashMap<>(256, 0.75f, true) {
@@ -84,6 +88,14 @@ public final class EmbeddingClient {
         this.sleeper = sleeper;
         this.baseWaitMillis = baseWaitMillis;
         this.slots = new Semaphore(Math.max(1, concurrency), true);
+        this.readSlots = new Semaphore(Math.max(1, intEnv(env.apply("AXON_EMBEDDING_READ_CONCURRENCY"), 2)), true);
+        this.readMaxTexts = Math.max(0, intEnv(env.apply("AXON_EMBEDDING_READ_MAX_CALLS"), 4));
+        this.readMaxChars = Math.max(0, intEnv(env.apply("AXON_EMBEDDING_READ_MAX_CHARS"), 8000));
+    }
+
+    /** Quantos textos diferentes um pedido somente leitura pode enviar ao provedor. */
+    public int readMaxTexts() {
+        return readMaxTexts;
     }
 
     private static int intEnv(String v, int fallback) {
@@ -126,10 +138,39 @@ public final class EmbeddingClient {
         }
     }
 
+    /**
+     * Confere a variável de ambiente que guarda a chave. O valor dela vai para a URL do embedding, escolhida pelo
+     * administrador de um banco, então as do próprio servidor ({@code AXON_}) nunca servem. Com
+     * {@code AXON_EMBEDDING_ALLOWED_ENV} definida, só as listadas.
+     */
+    public void checkKeyEnv(String name) {
+        if (name == null) {
+            return;
+        }
+        String allowed = env.apply("AXON_EMBEDDING_ALLOWED_ENV");
+        boolean listed = allowed == null || allowed.isBlank()
+            || java.util.Arrays.stream(allowed.split(",")).map(String::trim).anyMatch(name::equals);
+        if (name.toUpperCase(Locale.ROOT).startsWith("AXON_") || !listed) {
+            throw AxonError.internal(Messages.get("embedding_key_env_not_allowed", name));
+        }
+    }
+
     // ------------------------------------------------------------------ chamada
 
     /** Vetores dos textos, na ordem. Os textos vão em lotes de {@code def.batch()}. */
     public List<double[]> embed(Catalog.EmbeddingDef def, List<String> input, Role role) {
+        return embed(def, input, role, slots);
+    }
+
+    /** Consulta de uma sessão somente leitura: texto de tamanho limitado, em vagas separadas das de quem grava. */
+    public double[] embedForReadOnly(Catalog.EmbeddingDef def, String text) {
+        if (text.length() > readMaxChars) {
+            throw new AxonError(-32002, Messages.get("embedding_read_too_long", readMaxChars));
+        }
+        return embed(def, List.of(text), Role.QUERY, readSlots).get(0);
+    }
+
+    private List<double[]> embed(Catalog.EmbeddingDef def, List<String> input, Role role, Semaphore pool) {
         checkUrl(def.url());
         String prefix = role == Role.QUERY ? def.queryPrefix() : def.documentPrefix();
         List<double[]> out = new ArrayList<>(input.size());
@@ -151,7 +192,7 @@ public final class EmbeddingClient {
             List<Integer> chunk = missing.subList(from, Math.min(missing.size(), from + batch));
             List<String> body = new ArrayList<>(chunk.size());
             chunk.forEach(i -> body.add(texts.get(i)));
-            List<double[]> vectors = request(def, body);
+            List<double[]> vectors = request(def, body, pool);
             for (int k = 0; k < chunk.size(); k++) {
                 out.set(chunk.get(k), vectors.get(k));
                 if (role == Role.QUERY) {
@@ -186,9 +227,10 @@ public final class EmbeddingClient {
 
     // ------------------------------------------------------------------ HTTP
 
-    private List<double[]> request(Catalog.EmbeddingDef def, List<String> input) {
+    private List<double[]> request(Catalog.EmbeddingDef def, List<String> input, Semaphore pool) {
         String key = null;
         if (def.keyEnv() != null) {
+            checkKeyEnv(def.keyEnv());
             key = env.apply(def.keyEnv());
             if (key == null || key.isBlank()) {
                 throw AxonError.internal(Messages.get("embedding_key_missing", def.keyEnv(), def.name()));
@@ -218,7 +260,12 @@ public final class EmbeddingClient {
         HttpRequest request = req.build();
         long started = System.nanoTime();
         try {
-            slots.acquire();
+            // quem só lê não fica na fila sem prazo, ocupando o pedido e as vagas de execução do servidor
+            if (pool != readSlots) {
+                pool.acquire();
+            } else if (!pool.tryAcquire(Math.max(1, def.timeoutSeconds()), java.util.concurrent.TimeUnit.SECONDS)) {
+                throw AxonError.internal(Messages.get("embedding_read_busy"));
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw AxonError.internal(Messages.get("embedding_unreachable", def.url(), "interrompido"));
@@ -265,7 +312,7 @@ public final class EmbeddingClient {
             nanos.addAndGet(System.nanoTime() - started);
             throw AxonError.internal(failure == null ? Messages.get("embedding_bad_response", "sem resposta") : failure);
         } finally {
-            slots.release();
+            pool.release();
         }
     }
 

@@ -2,13 +2,13 @@
 
 Multi-model database written in Java 21+, combining document, graph, relational, key-value, full-text, vector, and geospatial models in a single engine with a unified query language (AxonQL), HTTP and WebSocket server, and SDKs in 8 languages.
 
-Release notes (in Portuguese): [1.0.1](docs/notas-1.0.1.md) and [1.0.0](docs/notas-1.0.0.md). Read the [1.0.1 behavior changes](docs/notas-1.0.1.md#mudanças-de-comportamento) before upgrading from 1.0.0. Behavior changes since 0.10.1 are in the [1.0.0-rc2](docs/notas-1.0.0-rc2.md) and [1.0.0-rc1](docs/notas-1.0.0-rc1.md) notes.
+Release notes (in Portuguese): [1.0.2](docs/notas-1.0.2.md), [1.0.1](docs/notas-1.0.1.md) and [1.0.0](docs/notas-1.0.0.md). Read the [1.0.2 behavior changes](docs/notas-1.0.2.md#mudanças-de-comportamento) before upgrading from 1.0.1, and the [1.0.1 behavior changes](docs/notas-1.0.1.md#mudanças-de-comportamento) when upgrading from 1.0.0. Behavior changes since 0.10.1 are in the [1.0.0-rc2](docs/notas-1.0.0-rc2.md) and [1.0.0-rc1](docs/notas-1.0.0-rc1.md) notes.
 
 ## Security limitations and experimental features
 
-Read this before using version 1.0.1 in production.
+Read this before using version 1.0.2 in production.
 
-> **Table `PERMISSIONS` are not a complete isolation boundary.** Version 1.0.1 applies the read condition to reads by record id, `FETCH`, linked record reads, `JOIN` and `LIVE SELECT`, and the write conditions to writes through a variable and to `RELATE` and `UNRELATE`. The cases below remain open.
+> **Table `PERMISSIONS` are not a complete isolation boundary.** Version 1.0.2 applies the read condition to reads by record id, `FETCH`, linked record reads, `JOIN` and `LIVE SELECT`, and the write conditions to writes through a variable and to `RELATE` and `UNRELATE`. The cases below remain open.
 
 - An edge table without write `PERMISSIONS` is open to anyone who writes. When a read condition walks the graph, creating an edge grants the read, so declare `FOR create`, `FOR update` and `FOR delete` on every edge table such a condition uses.
 - Data rules do not apply to `RELATE` and `UNRELATE`.
@@ -18,9 +18,9 @@ Read this before using version 1.0.1 in production.
 - `SHOW SAGA TRANSACTION` shows the previous state of records without `PERMISSIONS`, data rules or masks. Whoever reaches a saga and can write can cancel it, which restores that state even where `PERMISSIONS` would deny the write.
 - A saga correlation id (`$saga_corr` or `X-Correlation-Id`) grants no scope check of its own, and a saga opened without a namespace and without steps can be finished by any identity that writes.
 - `REEMBED` does not require an administrator and rewrites rows without checking `PERMISSIONS`.
-- A database link is visible to the whole namespace and runs with its stored credential.
+- A database link is visible to the whole namespace and runs with its stored credential for every identity that is not read-only.
 - A `database.table` query by a namespace or root identity applies the `PERMISSIONS` and data rules of the session database.
-- A `viewer` still stores a table definition by querying a table that does not exist.
+- A writer whose scope is below root reads the AI Audit cases of other databases in `AUDIT_CASES`.
 - AI Audit assigned with `AUDITED BY` after login only applies at the next login, and two audited operators can approve each other's `WARNING` cases. Through the Enterprise panel, an audited operator can decide their own case.
 - The Raft port has no authentication or encryption, and without TLS (Transport Layer Security) the shard secret travels in clear text between gateway and shards. Keep both on a private network.
 - Data rules are not a complete isolation boundary (see [coverage and limits](#data-rules-coverage-and-limits)).
@@ -64,6 +64,8 @@ Expressions that come from a schema or a policy (field `DEFAULT` and `ASSERT`, `
 
 Naming another database of the namespace (`database.table`) requires a namespace or root identity. In an authenticated session, `DEFINE`, `CREATE` and `DROP` of embeddings and analyzers require a database administrator, except repeating the current definition unchanged. The same applies to `CREATE`, `CREATE OR REPLACE` and `DROP` of AxonPL functions, procedures and packages (only an unchanged `CREATE OR REPLACE` stays open to writers). Calling them does not change. Programs stored earlier keep running as the caller, so review them with `INFO FOR DATABASE` and `INFO FOR FUNCTION`, `PROCEDURE` or `PACKAGE`.
 
+A read-only session (the `viewer` role, or a request with the `Axon-Role-Cap: viewer` header) does not create a table, database or namespace by reading its name, cannot use database links, `LIVE SELECT` or `KILL`, and sends only a few short texts, written in the query or held in a variable, to an embedding provider. `INFO FOR ROOT` requires an identity of root scope. The cap is chosen by whoever sends the request: to hand read-only access to a program, give it a user or service token of one database with the `viewer` role.
+
 `$auth` and `$token` hold the claims of the session token (`$auth.id` is the user name). An authenticated session cannot set them.
 
 The following paths are **not** covered, so a data rule is not a complete isolation boundary:
@@ -86,14 +88,14 @@ All 8 SDKs expose the same public API with feature parity, tested independently:
 
 | Language | Registry | Install |
 |---|---|---|
-| Java | Maven Central | `mvn dependency:get -Dartifact=com.axondatabase:axonbase-sdk-java:1.0.1` |
-| Node.js / TypeScript | npm | `npm install @axonbase/sdk@1.0.1` |
-| Python | PyPI | `python -m pip install axonbase-sdk==1.0.1` |
-| Go | Go module proxy | `go get github.com/axonbase/axonbase/axonbase-sdk-go@v1.0.1` |
-| Rust | crates.io | `cargo add axonbase-sdk@1.0.1` |
-| .NET | NuGet | `dotnet add package AxonBase.Sdk --version 1.0.1` |
+| Java | Maven Central | `mvn dependency:get -Dartifact=com.axondatabase:axonbase-sdk-java:1.0.2` |
+| Node.js / TypeScript | npm | `npm install @axonbase/sdk@1.0.2` |
+| Python | PyPI | `python -m pip install axonbase-sdk==1.0.2` |
+| Go | Go module proxy | `go get github.com/axonbase/axonbase/axonbase-sdk-go@v1.0.2` |
+| Rust | crates.io | `cargo add axonbase-sdk@1.0.2` |
+| .NET | NuGet | `dotnet add package AxonBase.Sdk --version 1.0.2` |
 | PHP | Packagist | `composer require axonbase/sdk:^1.0` |
-| Ruby / Rails | RubyGems | `gem install axonbase-sdk -v 1.0.1` |
+| Ruby / Rails | RubyGems | `gem install axonbase-sdk -v 1.0.2` |
 
 Every SDK implements: `connect`, `use`, `signin`, `authenticate`, `query`, `select`, `create`, `insert`, `update`, `upsert`, `delete`, `relate`, `begin`/`commit`/`cancel`, `kv_get`/`kv_set`/`kv_del`/`kv_scan`, `live`/`kill`, `certificateBegin`/`certificateComplete`, mTLS, typed RPC errors, Migrator (.axql), and `SagaTransaction`/`SagaParticipantTransaction`.
 
@@ -151,7 +153,7 @@ export AXON_SECRET="$(openssl rand -hex 32)"
 docker run -d --name axonbase -p 8000:8000 \
   -v axonbase-data:/data \
   -e AXON_ROOT_PASSWORD -e AXON_SECRET \
-  axonbase/axonbase:1.0.1
+  axonbase/axonbase:1.0.2
 
 # Sign in (returns a JWT valid for 30 minutes)
 TOKEN=$(curl -s -X POST http://127.0.0.1:8000/signin \

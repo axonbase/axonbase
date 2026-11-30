@@ -446,7 +446,8 @@ public final class Executor {
         Catalog.TableDef def = db.catalog().table(name);
         if (def == null) {
             def = new Catalog.TableDef(name, false, false);
-            if (session.definitionScope() != null) {
+            // quem só lê não registra tabela: um nome inexistente é lido como vazio
+            if (session.definitionScope() != null || session.readOnly()) {
                 return def;
             }
             // renderiza antes de mexer no catálogo: um nome que não pode ser citado recusa o comando
@@ -900,6 +901,9 @@ public final class Executor {
             throw outsideEventScope();
         }
         String ns = session.namespace();
+        if (ns != null && ds.databaseLink(ns, qualifier) != null) {
+            refuseLinkWhenReadOnly();
+        }
         if (ns != null && !qualifier.equals(session.database()) && ds.databaseLink(ns, qualifier) == null
             && !com.axonbase.core.security.Authz.allows(session.auth(), ns, qualifier)) {
             throw new com.axonbase.common.AxonError(-32002,
@@ -917,9 +921,23 @@ public final class Executor {
             Messages.get("event_scope_refused", scope.namespace() + "/" + scope.database()));
     }
 
-    /** Sessão somente leitura: só passam instruções de leitura (subconsultas e blocos também passam por aqui). */
+    /**
+     * Um DATABASE LINK consulta outro servidor com a credencial da própria ligação, que pode alcançar mais do que a de
+     * quem pede: quem só lê não o usa.
+     */
+    private void refuseLinkWhenReadOnly() {
+        if (session.readOnly()) {
+            throw new com.axonbase.common.AxonError(-32002, Messages.get("session_read_only_link"));
+        }
+    }
+
+    /**
+     * Sessão somente leitura: só passam instruções de leitura (subconsultas e blocos também passam por aqui). LIVE e
+     * KILL ficam de fora, porque criam e encerram assinaturas no servidor.
+     */
     private void requireWritableIfNeeded(Statement s) {
-        if (!session.readOnly() || Datastore.isReadOnly(s)
+        boolean subscription = s instanceof Statement.Live || s instanceof Kill;
+        if (!session.readOnly() || Datastore.isReadOnly(s) && !subscription
             || s instanceof Statement.Let || s instanceof Statement.IfElse
             || s instanceof Statement.ErrorStmt || s instanceof Statement.Savepoint
             || s instanceof Statement.Release || s instanceof Statement.RollbackTo) {
@@ -1269,6 +1287,11 @@ public final class Executor {
     }
 
     private AxonValue infoRoot() {
+        AxonValue auth = session.auth();
+        if (com.axonbase.core.security.Authz.authenticated(auth)
+            && com.axonbase.core.security.Authz.scope(auth) != AuthCatalog.Scope.ROOT) {
+            throw new com.axonbase.common.AxonError(-32002, Messages.get("info_root_scope"));
+        }
         Map<String, AxonValue> namespaces = new LinkedHashMap<>();
         ds.namespaces().stream().sorted().forEach(ns -> namespaces.put(ns,
             AxonValue.object(Map.of("databases", AxonValue.array(strings(
@@ -1299,9 +1322,13 @@ public final class Executor {
         if (ns == null || ns.isBlank()) {
             throw errorStmt(Messages.get("stmt_info_namespace_required"));
         }
+        // só os bancos que o escopo da identidade alcança
+        List<String> reachable = ds.databases(ns).stream()
+            .filter(name -> com.axonbase.core.security.Authz.allows(session.auth(), ns, name))
+            .sorted().toList();
         return AxonValue.object(Map.of(
             "namespace", AxonValue.str(ns),
-            "databases", AxonValue.array(strings(ds.databases(ns).stream().sorted().toList()))));
+            "databases", AxonValue.array(strings(reachable))));
     }
 
     /** Tipo principal do índice para o INFO: UNIQUE, SEARCH, HNSW, GEO, COLUMNAR, COUNT ou INDEX. */
@@ -2327,9 +2354,7 @@ public final class Executor {
         if (!rhs.isString()) {
             return e;
         }
-        Catalog.EmbeddingDef embedding = requireEmbedding(fd.embeddingName());
-        AxonValue vector = com.axonbase.core.embedding.EmbeddingClient.toValue(ds.embeddings().embedOne(embedding,
-            rhs.asString(), com.axonbase.core.embedding.EmbeddingClient.Role.QUERY));
+        AxonValue vector = queryVector(requireEmbedding(fd.embeddingName()), b.right(), rhs.asString());
         if (firstField[0] == null) {
             firstField[0] = field.name();
             firstVector[0] = vector;
@@ -2349,7 +2374,11 @@ public final class Executor {
             if ((isAuditCasesTable(tableName) || isAuditLogTable(tableName)) && session.definitionScope() != null) {
                 throw outsideDefinitionScope();
             }
-            if (isAuditCasesTable(tableName)) return runSelectAuditCases(sel);
+            if (isAuditCasesTable(tableName)) {
+                // os casos são guardados para o servidor inteiro, sem o banco de origem
+                requireServerWideReach();
+                return runSelectAuditCases(sel);
+            }
             if (isAuditLogTable(tableName)) return runSelectAuditLog(sel);
         }
         // Check if FROM references a DATABASE LINK → delegate entire query
@@ -4071,7 +4100,7 @@ return score;
     /** O banco do namespace citado em {@code banco.tabela}, já com a tabela garantida. */
     private Database localQualifiedDatabase(String ns, Expr.Qualified q) {
         requireInReach(q.link());
-        Database targetDb = ds.ensureDatabase(session, ns, q.link());
+        Database targetDb = ds.openDatabase(session, ns, q.link());
         ensureTable(targetDb, q.table());
         return targetDb;
     }
@@ -4148,6 +4177,7 @@ return score;
             throw errorStmt("nome não aceito num DATABASE LINK: " + refused.get());
         }
         requireForwardablePayload(axonql);
+        refuseLinkWhenReadOnly();
         return linkClient.query(linkDef, axonql);
     }
 
@@ -4166,10 +4196,11 @@ return score;
             return rowsToDocs(rows, q.table());
         }
         // Local database
-        Database targetDb = ds.ensureDatabase(session, ns, q.link());
+        Database targetDb = ds.openDatabase(session, ns, q.link());
         RecordId targetRid = configRecordId(rid);
         Document doc = loadDoc(targetDb, targetRid);
-        return doc != null ? List.of(doc) : List.of();
+        // lista alterável: o filtro de leitura retira dela os registros negados
+        return doc != null ? new ArrayList<>(List.of(doc)) : new ArrayList<>();
     }
 
     private List<Document> rowsToDocs(List<AxonValue> rows, String tableName) {
@@ -5553,6 +5584,10 @@ return score;
             throw errorStmt(Messages.get("embedding_provider_unsupported", de.provider()));
         }
         ds.embeddings().checkUrl(de.url());
+        // o que já está gravado volta como está (replay e importação); a chamada ao provedor confere de novo
+        if (!ds.replaying() && !session.restoring()) {
+            ds.embeddings().checkKeyEnv(de.keyEnv());
+        }
         db.catalog().defineEmbedding(embeddingDef(de));
         control(db, ControlCommand.Kind.EMBEDDING, de.name(), com.axonbase.parser.Render.stmt(de));
         return AxonValue.nul();
@@ -5625,8 +5660,31 @@ return score;
         return def;
     }
 
+    /**
+     * Vetor de um texto de consulta. Numa sessão somente leitura o texto precisa estar escrito na consulta ou numa
+     * variável (nunca num campo do registro), e cada pedido envia poucos textos, de tamanho limitado, em vagas
+     * próprias. Expressões do esquema e de políticas são do administrador e não têm esses limites.
+     *
+     * @param written a expressão que a consulta usou como texto
+     */
+    private AxonValue queryVector(Catalog.EmbeddingDef def, Expr written, String text) {
+        var client = ds.embeddings();
+        if (!session.readOnly() || session.definitionScope() != null) {
+            return com.axonbase.core.embedding.EmbeddingClient.toValue(client.embedOne(def, text,
+                com.axonbase.core.embedding.EmbeddingClient.Role.QUERY));
+        }
+        if (!(written instanceof Expr.Literal || written instanceof Expr.Param)) {
+            throw new com.axonbase.common.AxonError(-32002, Messages.get("embedding_read_argument"));
+        }
+        if (!OutboundBudget.admit(def.name() + '\u0000' + text, client.readMaxTexts())) {
+            throw new com.axonbase.common.AxonError(-32002,
+                Messages.get("embedding_read_too_many", client.readMaxTexts()));
+        }
+        return com.axonbase.core.embedding.EmbeddingClient.toValue(client.embedForReadOnly(def, text));
+    }
+
     /** {@code vector::embed(texto [, nome])} e o apelido {@code vector::fromstr}. */
-    private AxonValue invokeEmbed(List<AxonValue> args) {
+    private AxonValue invokeEmbed(List<AxonValue> args, List<Expr> written) {
         if (args.isEmpty() || args.get(0) == null || args.get(0).isNull() || args.get(0).isNone()) {
             return AxonValue.nul();
         }
@@ -5634,9 +5692,7 @@ return score;
             throw errorStmt(Messages.get("embedding_input_required"));
         }
         String name = args.size() > 1 && args.get(1).isString() ? args.get(1).asString() : "default";
-        Catalog.EmbeddingDef def = requireEmbedding(name);
-        return com.axonbase.core.embedding.EmbeddingClient.toValue(ds.embeddings().embedOne(def,
-            args.get(0).asString(), com.axonbase.core.embedding.EmbeddingClient.Role.QUERY));
+        return queryVector(requireEmbedding(name), written.get(0), args.get(0).asString());
     }
 
     /**
@@ -5891,7 +5947,18 @@ return score;
         return AxonValue.nul();
     }
 
+    /** O que vale para o servidor inteiro não vai para quem só lê e tem escopo menor que ROOT. */
+    private void requireServerWideReach() {
+        AxonValue auth = session.auth();
+        if (session.readOnly() && com.axonbase.core.security.Authz.authenticated(auth)
+            && com.axonbase.core.security.Authz.scope(auth) != AuthCatalog.Scope.ROOT) {
+            throw new com.axonbase.common.AxonError(-32002, Messages.get("session_read_only_server_wide"));
+        }
+    }
+
     private AxonValue runDescribeSaga(DescribeSaga dsc) {
+        // a definição cita bancos de qualquer namespace
+        requireServerWideReach();
         var def = ds.saga(dsc.name());
         if (def == null) throw errorStmt(Messages.get("stmt_saga_missing", dsc.name()));
         Map<String, AxonValue> info = new LinkedHashMap<>();
@@ -5997,6 +6064,10 @@ return score;
     }
 
     private AxonValue runShowSagaTransaction(ShowSagaTransaction st) {
+        // sem ledger não há o que mostrar, e perguntar não pode criá-lo para quem só lê
+        if (session.readOnly() && !ds.hasDatabase("system", "saga")) {
+            return AxonValue.object(Map.of("saga", AxonValue.nul(), "steps", AxonValue.array(List.of())));
+        }
         // o ledger é lido com sessão interna: o escopo de quem pergunta é conferido antes
         sagaLedger.requireReach(session.auth(), st.correlationId());
         // Query the saga ledger
@@ -6760,7 +6831,7 @@ return score;
             Database targetDb = db();
             if (!q.link().equals(ns)) {
                 requireInReach(q.link());
-                targetDb = ds.ensureDatabase(session, ns, q.link());
+                targetDb = ds.openDatabase(session, ns, q.link());
             }
             String prefix = targetDb.ns() + "\u0000" + targetDb.db() + "\u0000" + table + "\u0000";
             List<RecordId> out = new ArrayList<>();
@@ -7485,7 +7556,7 @@ return score;
             return invokeGraph(name, args);
         }
         if (name.equals("vector::embed") || name.equals("vector::fromstr")) {
-            return invokeEmbed(args);
+            return invokeEmbed(args, c.args());
         }
         AxonValue result = Functions.call(name, args);
         if (result != null) {
