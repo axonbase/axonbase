@@ -20,6 +20,11 @@ public final class AiAuditCatalog {
     private static final String PREFIX_BLOCKED = "!blocked_user|";
 
     private final KvBackend kv;
+    /** Banco de dados dono deste catálogo; {@code null} num catálogo avulso, que lê tudo. */
+    private final String ns;
+    private final String db;
+    /** Casos gravados por versão anterior sem origem: vão a todos os bancos de dados. */
+    private final java.util.Set<String> unplaced = ConcurrentHashMap.newKeySet();
     private final ConcurrentMap<String, AuditCase> pendingCases = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, AuditCase> history = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, BlockedUser> blockedUsers = new ConcurrentHashMap<>();
@@ -39,15 +44,27 @@ public final class AiAuditCatalog {
     }
 
     public AiAuditCatalog(KvBackend kv) {
+        this(kv, null, null);
+    }
+
+    /** O catálogo de um banco de dados: dos casos gravados, só os que nasceram nele. */
+    public AiAuditCatalog(KvBackend kv, String ns, String db) {
         this.kv = kv;
+        this.ns = ns;
+        this.db = db;
         restore();
+    }
+
+    /** Falso para um caso gravado sem o banco de origem, que não se sabe a qual banco de dados pertence. */
+    public boolean knownOrigin(String hash) {
+        return !unplaced.contains(hash);
     }
 
     // ---- case management ----
 
     public void addCase(String hash, AuditCase auditCase) {
         pendingCases.put(hash, auditCase);
-        kv.put(PREFIX_CASE + hash, AxonJson.encode(toJson(auditCase)));
+        kv.put(PREFIX_CASE + hash, encoded(auditCase));
         if ("PENDING".equals(auditCase.status())) {
             emit("audit.case.pending", java.util.Map.of("hash", hash, "user", auditCase.userId(),
                 "sql", auditCase.sql(), "auditName", auditCase.auditName(),
@@ -59,7 +76,7 @@ public final class AiAuditCatalog {
         AuditCase auditCase = pendingCases.get(hash);
         if (auditCase != null) {
             auditCase.addEvent(event.type(), event.userId(), event.note());
-            kv.put(PREFIX_CASE + hash, AxonJson.encode(toJson(auditCase)));
+            kv.put(PREFIX_CASE + hash, encoded(auditCase));
         }
     }
 
@@ -83,7 +100,7 @@ public final class AiAuditCatalog {
             ac.resolve(status, by, note);
             history.put(hash, ac);
             kv.delete(PREFIX_CASE + hash);
-            kv.put(PREFIX_HISTORY + hash, AxonJson.encode(toJson(ac)));
+            kv.put(PREFIX_HISTORY + hash, encoded(ac));
         }
     }
 
@@ -122,20 +139,8 @@ public final class AiAuditCatalog {
     // ---- persistence ----
 
     private void restore() {
-        for (String key : kv.keysWithPrefix(PREFIX_CASE)) {
-            byte[] data = kv.get(key).orElse(null);
-            if (data != null) {
-                AuditCase ac = fromCaseJson(AxonJson.decode(data));
-                if (ac != null) pendingCases.put(ac.hash(), ac);
-            }
-        }
-        for (String key : kv.keysWithPrefix(PREFIX_HISTORY)) {
-            byte[] data = kv.get(key).orElse(null);
-            if (data != null) {
-                AuditCase ac = fromCaseJson(AxonJson.decode(data));
-                if (ac != null) history.put(ac.hash(), ac);
-            }
-        }
+        restoreCases(PREFIX_CASE, pendingCases);
+        restoreCases(PREFIX_HISTORY, history);
         for (String key : kv.keysWithPrefix(PREFIX_BLOCKED)) {
             byte[] data = kv.get(key).orElse(null);
             if (data != null) {
@@ -145,7 +150,53 @@ public final class AiAuditCatalog {
         }
     }
 
+    private void restoreCases(String prefix, ConcurrentMap<String, AuditCase> into) {
+        for (String key : kv.keysWithPrefix(prefix)) {
+            byte[] data = kv.get(key).orElse(null);
+            if (data == null) {
+                continue;
+            }
+            AxonValue stored = AxonJson.decode(data);
+            AuditCase ac = fromCaseJson(stored);
+            if (ac == null) {
+                continue;
+            }
+            String[] origin = origin(stored.asObject());
+            if (ns != null && origin != null && !(ns.equals(origin[0]) && db.equals(origin[1]))) {
+                continue;
+            }
+            if (origin == null) {
+                unplaced.add(ac.hash());
+            }
+            into.put(ac.hash(), ac);
+        }
+    }
+
+    /**
+     * Namespace e banco de dados em que o caso nasceu, ou {@code null} quando não se sabe. Sem a origem gravada, a do
+     * autor serve quando a identidade dele só alcança um banco de dados.
+     */
+    private static String[] origin(java.util.Map<String, AxonValue> stored) {
+        if (!str(stored, "ns").isEmpty()) {
+            return new String[] {str(stored, "ns"), str(stored, "db")};
+        }
+        AxonValue claims = stored.get("author_claims");
+        if (claims != null && claims.isObject() && "DATABASE".equals(str(claims.asObject(), "scope"))) {
+            return new String[] {str(claims.asObject(), "ns"), str(claims.asObject(), "db")};
+        }
+        return null;
+    }
+
     // ---- serialization ----
+
+    private byte[] encoded(AuditCase ac) {
+        var map = new java.util.LinkedHashMap<>(toJson(ac).asObject());
+        if (ns != null && knownOrigin(ac.hash())) {
+            map.put("ns", AxonValue.str(ns));
+            map.put("db", AxonValue.str(db));
+        }
+        return AxonJson.encode(AxonValue.object(map));
+    }
 
     private static AxonValue toJson(AuditCase ac) {
         var events = new ArrayList<AxonValue>();

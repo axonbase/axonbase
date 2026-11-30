@@ -1467,6 +1467,17 @@ public final class AxonServer {
         return attached(run, () -> ds.execute(sql, s, null));
     }
 
+    /**
+     * Falta de permissão numa rota de tabela volta no formato do {@code /sql}, e não na página de erro do servidor.
+     * Os demais erros seguem como antes.
+     */
+    private void tableRefused(HttpServletResponse resp, com.axonbase.common.AxonError refused) throws IOException {
+        if (refused.code() != -32002) {
+            throw refused;
+        }
+        json(resp, 400, "{\"status\":\"ERR\",\"detail\":\"" + esc(refused.getMessage()) + "\"}");
+    }
+
     private final class TableServlet extends HttpServlet {
         @Override
         protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -1483,10 +1494,10 @@ public final class AxonServer {
             try {
                 rows = ds.execute(sql, s, null);
             } catch (com.axonbase.common.AxonError refused) {
-                if (RetryableRefusals.overloaded(resp, refused)) {
-                    return;
+                if (!RetryableRefusals.overloaded(resp, refused)) {
+                    tableRefused(resp, refused);
                 }
-                throw refused;
+                return;
             }
             json(resp, 200, AxonJson.write(rows));
         }
@@ -1514,6 +1525,8 @@ public final class AxonServer {
                 if (!redirectWrites(req, resp)) {
                     throw moved;
                 }
+            } catch (com.axonbase.common.AxonError refused) {
+                tableRefused(resp, refused);
             }
         }
     }

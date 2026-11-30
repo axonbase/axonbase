@@ -88,6 +88,22 @@ class ReadOnlyBypassTest {
         assertEquals(before, ds.catalogRebuilds());
     }
 
+    @Test
+    void cancelDeQuemPassouASoLerAindaDesfazOCatalogoQueAlterou() {
+        Datastore ds = ds();
+        Session session = token("admin");
+        ds.execute("BEGIN", session, null);
+        ds.execute("SAVEPOINT a", session, null);
+        ds.execute("DEFINE TABLE sobra SCHEMALESS", session, null);
+        ds.execute("ROLLBACK TO a", session, null);
+        session.auth(token("viewer").auth());
+
+        ds.execute("CANCEL", session, null);
+
+        assertTrue(!ds.execute("INFO FOR DATABASE", local(), null).asObject().get("tables").toString()
+            .contains("sobra"));
+    }
+
     // ------------------------------------------------------------- SECURITY DEFINER
 
     @Test
