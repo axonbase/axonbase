@@ -101,7 +101,24 @@ public final class Session {
 
     /** True quando o motor deve recusar qualquer escrita nesta sessão. */
     public boolean readOnly() {
-        return capReadOnly || authReadOnly;
+        return capReadOnly || authReadOnly || callerReadOnly;
+    }
+
+    private boolean callerReadOnly;
+
+    /**
+     * Antes de uma função que troca a identidade ({@code SECURITY DEFINER}): quem só lê continua só lendo dentro dela.
+     *
+     * @return o valor a devolver a {@link #releaseReadOnly} na saída
+     */
+    public boolean holdReadOnly() {
+        boolean previous = callerReadOnly;
+        callerReadOnly = readOnly();
+        return previous;
+    }
+
+    public void releaseReadOnly(boolean previous) {
+        callerReadOnly = previous;
     }
 
     private boolean restoring;
@@ -140,6 +157,7 @@ public final class Session {
         copy.roleCap = roleCap;
         copy.capReadOnly = capReadOnly;
         copy.authReadOnly = authReadOnly;
+        copy.callerReadOnly = callerReadOnly;
         copy.restoring = true;
         return copy;
     }

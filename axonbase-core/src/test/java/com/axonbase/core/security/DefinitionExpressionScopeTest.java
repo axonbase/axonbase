@@ -185,7 +185,8 @@ class DefinitionExpressionScopeTest {
     @Test
     void filtroDeLiveNaoAgeComOPoderDeQuemGrava() {
         Datastore ds = ds();
-        ds.execute("LIVE SELECT * FROM livre WHERE " + PAYLOAD + " != 1", session("leitor", "DATABASE", "viewer"),
+        // um assinante sem papel nenhum: tem menos poder do que quem grava (quem só lê não abre LIVE)
+        ds.execute("LIVE SELECT * FROM livre WHERE " + PAYLOAD + " != 1", session("leitor", "DATABASE", ""),
             null);
 
         // a escrita vale: um assinante não derruba as gravações dos outros

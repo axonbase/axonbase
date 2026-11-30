@@ -596,6 +596,23 @@ public final class Datastore {
         ensureDatabase(ns, db);
     }
 
+    /**
+     * O banco para um comando da sessão. Quem pode escrever o cria na primeira citação. Uma sessão somente leitura
+     * recebe um banco vazio que não é registrado: ler um nome inexistente não cria banco nem namespace.
+     */
+    public Database openDatabase(Session session, String ns, String db) {
+        if (session != null && session.readOnly() && ns != null && !ns.isBlank() && db != null && !db.isBlank()) {
+            Database existing = findDatabase(ns, db);
+            return existing != null ? existing : Database.unregistered(ns, db, backend);
+        }
+        return ensureDatabase(session, ns, db);
+    }
+
+    /** O motor está repondo definições gravadas no plano de controle. */
+    boolean replaying() {
+        return replaying.get();
+    }
+
     public boolean hasDatabase(String ns, String db) {
         ConcurrentMap<String, Database> dbs = namespaces.get(ns);
         return dbs != null && dbs.containsKey(db);
@@ -607,7 +624,7 @@ public final class Datastore {
         if (ns == null || db == null) {
             throw AxonError.internal(Messages.get("stmt_scope_required"));
         }
-        return ensureDatabase(session, ns, db);
+        return openDatabase(session, ns, db);
     }
 
     /** Barramento de live queries compartilhado por todas as sessões. */
@@ -1124,6 +1141,11 @@ public final class Datastore {
 
     private AxonValue executeAdmitted(String sql, Session session, Map<String, AxonValue> vars,
                                       UnaryOperator<Query> rewrite) {
+        return OutboundBudget.perRequest(() -> executeStatements(sql, session, vars, rewrite));
+    }
+
+    private AxonValue executeStatements(String sql, Session session, Map<String, AxonValue> vars,
+                                        UnaryOperator<Query> rewrite) {
         if (commitCoordinator != null && !session.inTransaction() && isMutation(sql)) {
             return autocommit(session, () -> {
                 var exec = new Executor(this);
@@ -1178,7 +1200,7 @@ public final class Datastore {
     private AxonValue audited(String sql, Statement.Select select, Session session, Map<String, AxonValue> vars) {
         var exec = new Executor(this);
         exec.rawSql = sql;
-        return exec.executePartial(select, session, vars);
+        return OutboundBudget.perRequest(() -> exec.executePartial(select, session, vars));
     }
 
     /** Tentativas de um comando avulso no cluster quando outro confirma antes sobre as mesmas chaves. */
@@ -2233,17 +2255,24 @@ public final class Datastore {
     private void rollback(Session session) {
         Transaction tx = session.tx();
         long started = session.txControlVersion();
+        // sem transação, ou com quem só lê e nada gravou, não há o que repor: um CANCEL assim não pode refazer o
+        // catálogo do servidor inteiro
+        boolean nothingToUndo = tx == null
+            || session.readOnly() && tx.stagedWriteCount() == 0 && tx.stagedDeleteCount() == 0;
         if (tx != null) {
             tx.cancel();
             session.tx(null);
         }
         session.txControlVersion(-1);
         session.discardLive();
+        if (nothingToUndo) {
+            return;
+        }
         // DDL e auth foram aplicados em memória para a própria sessão; se o batch não
         // confirmou, o plano de controle volta ao que está durável no storage. Reconstruir reexecuta todo o
         // plano de controle de todos os bancos, então só se faz quando houve DDL desde o começo da transação.
         synchronized (controlLock) {
-            if (tx != null && started >= 0 && started == controlState.version()) {
+            if (started >= 0 && started == controlState.version()) {
                 return;
             }
             controlState.restore(controlStore.load());
@@ -2327,7 +2356,8 @@ public final class Datastore {
         return tx != null && tx.isOpen() ? tx : backend;
     }
 
-    private boolean kvExpired(KvBackend store, String ns, String db, String key) {
+    /** @param purge apaga a chave vencida encontrada; uma sessão somente leitura só deixa de vê-la */
+    private boolean kvExpired(KvBackend store, String ns, String db, String key, boolean purge) {
         Optional<byte[]> raw = store.get(kvTtlKey(ns, db, key));
         if (raw.isEmpty()) {
             return false;
@@ -2335,8 +2365,10 @@ public final class Datastore {
         try {
             long expire = Long.parseLong(new String(raw.get(), StandardCharsets.UTF_8));
             if (Instant.now().getEpochSecond() >= expire) {
-                store.delete(kvValueKey(ns, db, key));
-                store.delete(kvTtlKey(ns, db, key));
+                if (purge) {
+                    store.delete(kvValueKey(ns, db, key));
+                    store.delete(kvTtlKey(ns, db, key));
+                }
                 return true;
             }
         } catch (NumberFormatException corrupted) {
@@ -2385,7 +2417,7 @@ public final class Datastore {
     public AxonValue kvGet(Session session, String ns, String db, String key) {
         Session s = session != null ? session : Session.create();
         KvBackend store = kvStore(s);
-        if (kvExpired(store, ns, db, key)) {
+        if (kvExpired(store, ns, db, key, !s.readOnly())) {
             return AxonValue.none();
         }
         Optional<byte[]> raw = store.get(kvValueKey(ns, db, key));
@@ -2446,7 +2478,7 @@ public final class Datastore {
             if (rest.startsWith("ttl|")) {
                 continue;
             }
-            if (kvExpired(store, ns, db, rest)) {
+            if (kvExpired(store, ns, db, rest, !s.readOnly())) {
                 continue;
             }
             Optional<byte[]> raw = store.get(k);

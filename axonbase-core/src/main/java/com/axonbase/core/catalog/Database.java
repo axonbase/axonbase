@@ -48,12 +48,24 @@ public final class Database {
 
     /** @param coordination a mesma para todas as instâncias do banco neste motor */
     public Database(String ns, String db, KvBackend backend, Coordination coordination) {
+        this(ns, db, backend, coordination, backend != null ? backend : new MemoryBackend());
+    }
+
+    private Database(String ns, String db, KvBackend backend, Coordination coordination, KvBackend audit) {
         this.coordination = coordination;
         this.ns = ns;
         this.db = db;
         this.catalog = new Catalog();
         this.records = backend != null ? backend : new MemoryBackend();
-        this.auditCatalog = new AiAuditCatalog(backend != null ? backend : new MemoryBackend());
+        this.auditCatalog = new AiAuditCatalog(audit);
+    }
+
+    /**
+     * Um banco que não existe, para uma leitura: sem catálogo e sem casos de auditoria, e sem a releitura deles a cada
+     * citação do nome.
+     */
+    public static Database unregistered(String ns, String db, KvBackend backend) {
+        return new Database(ns, db, backend, new Coordination(), new MemoryBackend());
     }
 
     /**

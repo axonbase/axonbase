@@ -35,6 +35,12 @@ final class AdminV1Debug {
             return null;
         }
         DebugManager mgr = srv.ds().programs().debug();
+        boolean listing = sessions && n == 2;
+        // o teto de leitura vale também para um token sem papel, que o teto não rebaixa; listar continua livre
+        if (!listing
+            && AxonServer.parseRoleCap(req.getHeader(AxonServer.ROLE_CAP_HEADER)) == Authz.Role.VIEWER) {
+            throw new AdminV1Servlet.ApiError(403, "FORBIDDEN", "depurar exige papel operator ou superior");
+        }
         try {
             if (start) {
                 return start(srv, api, mgr, seg.get(1), seg.get(2), seg.get(4), req, c);
