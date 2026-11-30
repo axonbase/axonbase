@@ -57,7 +57,7 @@ public final class Database {
         this.db = db;
         this.catalog = new Catalog();
         this.records = backend != null ? backend : new MemoryBackend();
-        this.auditCatalog = new AiAuditCatalog(audit);
+        this.auditCatalog = new AiAuditCatalog(audit, ns, db);
     }
 
     /**

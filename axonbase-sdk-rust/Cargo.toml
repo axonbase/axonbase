@@ -1,6 +1,6 @@
 [package]
 name = "axonbase-sdk"
-version = "1.0.2"
+version = "1.0.3"
 description = "AxonBase WebSocket JSON-RPC client for Rust"
 readme = "README.md"
 edition = "2024"

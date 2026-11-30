@@ -279,7 +279,7 @@ public final class Datastore {
             if (removed == 0) {
                 return;
             }
-            KvBackend target = session != null && session.inTransaction() ? session.tx() : backend;
+            KvBackend target = controlTarget(session);
             controlStore.save(controlState, target);
             if (target == backend) {
                 backend.flush();
@@ -303,7 +303,7 @@ public final class Datastore {
             if (removed == 0) {
                 return;
             }
-            KvBackend target = session != null && session.inTransaction() ? session.tx() : backend;
+            KvBackend target = controlTarget(session);
             controlStore.save(controlState, target);
             if (target == backend) {
                 backend.flush();
@@ -603,6 +603,12 @@ public final class Datastore {
     public Database openDatabase(Session session, String ns, String db) {
         if (session != null && session.readOnly() && ns != null && !ns.isBlank() && db != null && !db.isBlank()) {
             Database existing = findDatabase(ns, db);
+            if (existing == null) {
+                // pode ser o catálogo sendo refeito: espera a releitura terminar antes de dizer que o banco não existe
+                synchronized (controlLock) {
+                    existing = findDatabase(ns, db);
+                }
+            }
             return existing != null ? existing : Database.unregistered(ns, db, backend);
         }
         return ensureDatabase(session, ns, db);
@@ -739,12 +745,21 @@ public final class Datastore {
         }
         synchronized (controlLock) {
             controlState.apply(command);
-            KvBackend target = session != null && session.inTransaction() ? session.tx() : backend;
+            KvBackend target = controlTarget(session);
             controlStore.save(controlState, target);
             if (target == backend) {
                 backend.flush();
             }
         }
+    }
+
+    /** Onde gravar o plano de controle: na transação da sessão, que passa a dever a reposição se for desfeita. */
+    private KvBackend controlTarget(Session session) {
+        if (session != null && session.inTransaction()) {
+            session.catalogChanged(true);
+            return session.tx();
+        }
+        return backend;
     }
 
     /** Registra uma definição fora de qualquer sessão. */
@@ -767,7 +782,7 @@ public final class Datastore {
             if (removed == 0) {
                 return;
             }
-            KvBackend target = session != null && session.inTransaction() ? session.tx() : backend;
+            KvBackend target = controlTarget(session);
             controlStore.save(controlState, target);
             if (target == backend) {
                 backend.flush();
@@ -804,7 +819,7 @@ public final class Datastore {
             if (removed == 0) {
                 return;
             }
-            KvBackend target = session != null && session.inTransaction() ? session.tx() : backend;
+            KvBackend target = controlTarget(session);
             controlStore.save(controlState, target);
             if (target == backend) {
                 backend.flush();
@@ -2110,6 +2125,7 @@ public final class Datastore {
         Database current = session.namespace() == null || session.database() == null ? null
             : findDatabase(session.namespace(), session.database());
         session.txIndexEpoch(current == null ? -1 : current.indexEpoch());
+        session.catalogChanged(false);
         session.tx(new Transaction(base));
     }
 
@@ -2255,10 +2271,9 @@ public final class Datastore {
     private void rollback(Session session) {
         Transaction tx = session.tx();
         long started = session.txControlVersion();
-        // sem transação, ou com quem só lê e nada gravou, não há o que repor: um CANCEL assim não pode refazer o
-        // catálogo do servidor inteiro
-        boolean nothingToUndo = tx == null
-            || session.readOnly() && tx.stagedWriteCount() == 0 && tx.stagedDeleteCount() == 0;
+        // sem transação, ou com quem só lê numa transação que não mexeu no catálogo, não há o que repor: um CANCEL
+        // assim não pode refazer o catálogo do servidor inteiro
+        boolean nothingToUndo = tx == null || session.readOnly() && !session.catalogChanged();
         if (tx != null) {
             tx.cancel();
             session.tx(null);

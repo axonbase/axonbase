@@ -258,6 +258,17 @@ public final class Session {
         this.txControlVersion = version;
     }
 
+    private boolean catalogChanged;
+
+    /** A transação em curso gravou algo no plano de controle: desfazê-la exige repor o catálogo em memória. */
+    public boolean catalogChanged() {
+        return catalogChanged;
+    }
+
+    public void catalogChanged(boolean value) {
+        this.catalogChanged = value;
+    }
+
     private long txIndexEpoch = -1;
 
     /** Época de índices do banco quando a transação começou, ou {@code -1} se não se sabe. */

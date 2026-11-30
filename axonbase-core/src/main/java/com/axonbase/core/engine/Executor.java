@@ -2375,7 +2375,7 @@ public final class Executor {
                 throw outsideDefinitionScope();
             }
             if (isAuditCasesTable(tableName)) {
-                // os casos são guardados para o servidor inteiro, sem o banco de origem
+                // os casos trazem o texto dos comandos: quem só lê, com escopo menor que ROOT, não os vê
                 requireServerWideReach();
                 return runSelectAuditCases(sel);
             }
@@ -9230,10 +9230,34 @@ private String advancedPrefix(Database db, String table, String index, RecordId 
         return AxonValue.object(info);
     }
 
+    /**
+     * Um caso gravado por versão anterior sem o banco de origem só aparece para quem tem escopo ROOT e para quem o
+     * pediu.
+     */
+    private boolean reachesAuditCase(com.axonbase.core.audit.AiAuditCatalog cat,
+                                     com.axonbase.core.audit.AuditCase auditCase) {
+        AxonValue auth = session.auth();
+        return cat.knownOrigin(auditCase.hash()) || !com.axonbase.core.security.Authz.authenticated(auth)
+            || com.axonbase.core.security.Authz.scope(auth) == AuthCatalog.Scope.ROOT
+            || askedBy(auditCase, auth);
+    }
+
+    /** A identidade que pediu o comando, e não outra com o mesmo nome noutro escopo. */
+    private static boolean askedBy(com.axonbase.core.audit.AuditCase auditCase, AxonValue auth) {
+        var author = auditCase.author();
+        if (author == null) {
+            return false;
+        }
+        Map<String, AxonValue> mine = auth.asObject();
+        Map<String, AxonValue> theirs = author.claims().asObject();
+        return java.util.stream.Stream.of("id", "scope", "ns", "db")
+            .allMatch(claim -> java.util.Objects.equals(mine.get(claim), theirs.get(claim)));
+    }
+
     private AxonValue runSetReasonAudit(Statement.SetReasonAudit sra) {
         var cat = auditCatalog();
         var auditCase = cat.getCase(sra.hash());
-        if (auditCase == null) {
+        if (auditCase == null || !reachesAuditCase(cat, auditCase)) {
             throw errorStmt(Messages.get("audit_case_not_found", sra.hash()));
         }
         if (!"PENDING".equals(auditCase.status())) {
@@ -9252,7 +9276,7 @@ private String advancedPrefix(Database db, String table, String index, RecordId 
     private AxonValue runSetAuditCase(Statement.SetAuditCase sac) {
         var cat = auditCatalog();
         var auditCase = cat.getCase(sac.hash());
-        if (auditCase == null) {
+        if (auditCase == null || !reachesAuditCase(cat, auditCase)) {
             throw errorStmt(Messages.get("audit_case_not_found", sac.hash()));
         }
         if (!"PENDING".equals(auditCase.status())) {
@@ -9268,6 +9292,10 @@ private String advancedPrefix(Database db, String table, String index, RecordId 
         if (userId.equals(auditCase.userId())
             || unblocks && com.axonbase.core.security.Authz.audited(session.auth())) {
             throw refusedToAudited();
+        }
+        // o comando rodaria no banco de quem aprova: sem saber o de origem, só se pode negar
+        if ("AUTHORIZED".equals(sac.status()) && !cat.knownOrigin(sac.hash())) {
+            throw errorStmt(Messages.get("audit_unplaced_case", sac.hash()));
         }
         // montada antes de decidir: sem a identidade do autor o caso continua pendente
         Session author = "AUTHORIZED".equals(sac.status()) ? authorSession(auditCase) : null;
@@ -9384,14 +9412,10 @@ private String advancedPrefix(Database db, String table, String index, RecordId 
     private List<Document> auditCasesDocs(Database db) {
         var cat = auditCatalog();
         List<Document> docs = new java.util.ArrayList<>();
-        // Pending cases
-        for (var auditCase : cat.listCases()) {
-            docs.add(auditCaseToDocument(auditCase));
-        }
-        // Resolved cases from history
-        for (var auditCase : cat.listHistory()) {
-            docs.add(auditCaseToDocument(auditCase));
-        }
+        // pendentes e, depois, os resolvidos do histórico
+        java.util.stream.Stream.concat(cat.listCases().stream(), cat.listHistory().stream())
+            .filter(auditCase -> reachesAuditCase(cat, auditCase))
+            .forEach(auditCase -> docs.add(auditCaseToDocument(auditCase)));
         return docs;
     }
 
