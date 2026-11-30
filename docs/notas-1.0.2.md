@@ -32,8 +32,6 @@ Quem não tem papel `viewer` nem usa o teto continua criando a tabela ao citá-l
 
 O teto `Axon-Role-Cap` é escolhido por quem faz o pedido. Para entregar acesso somente de leitura a um programa ou a um agente, crie um usuário ou um token de serviço de um banco de dados com o papel `viewer`.
 
-**Continua aberto:** uma identidade de escopo menor que `ROOT` com papel de escrita ainda lê em `AUDIT_CASES` casos de outros bancos de dados.
-
 ## Correção de leitura
 
 `SELECT * FROM outro_banco.tabela:id`, sobre outro banco de dados do mesmo namespace, terminava em erro interno. Agora devolve o registro, com as mesmas regras de escopo e de leitura.
@@ -64,3 +62,15 @@ O valor da variável citada em `KEY ENV` é enviado à URL (Uniform Resource Loc
 **Antes de atualizar:** se algum embedding usa uma chave em variável iniciada por `AXON_`, renomeie a variável e redefina o embedding.
 
 **Se um administrador de banco de dados não é de confiança,** considere trocar a senha do usuário raiz e os segredos do ambiente do servidor, e confira as URLs mostradas por `INFO FOR DATABASE`.
+
+## Durante a atualização de um cluster
+
+Na troca um nó de cada vez, as correções só valem nos nós já atualizados. Conte com as proteções novas depois que o último nó for trocado.
+
+## O que continua sem proteção
+
+> **A 1.0.2 não torna `PERMISSIONS` uma fronteira de isolamento completa.**
+
+Uma identidade de escopo menor que `ROOT` com papel de escrita ainda lê em `AUDIT_CASES` casos de outros bancos de dados.
+
+Continuam valendo as [limitações listadas na 1.0.1](notas-1.0.1.md#o-que-continua-sem-proteção). Duas delas mudam para a sessão somente leitura, que não usa `DATABASE LINK` nem executa `CANCEL SAGA`.
