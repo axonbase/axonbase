@@ -74,3 +74,21 @@ Na troca um nó de cada vez, as correções só valem nos nós já atualizados. 
 Uma identidade de escopo menor que `ROOT` com papel de escrita ainda lê em `AUDIT_CASES` casos de outros bancos de dados.
 
 Continuam valendo as [limitações listadas na 1.0.1](notas-1.0.1.md#o-que-continua-sem-proteção). Duas delas mudam para a sessão somente leitura, que não usa `DATABASE LINK` nem executa `CANCEL SAGA`.
+
+## Validação
+
+Tudo em máquinas Linux descartáveis no GCP (Google Cloud Platform):
+
+- Os testes das sessões somente leitura (`ReadOnlyRestrictionsTest`, `EmbeddingReadLimitsTest` e `RpcReadOnlyLiveTest`) foram rodados sem a correção: 40 falham. Os demais guardam o que não podia mudar. Com a correção, todos passam.
+- Os testes dos caminhos achados na revisão (`ReadOnlyBypassTest`, a espera por vaga em `EmbeddingReadLimitsTest` e `ReadOnlyCapChannelsTest`) falharam antes de cada correção.
+- Uma revisão independente do primeiro conjunto de correções apontou os [outros caminhos](#outros-caminhos-fechados). As correções deles não passaram por nova revisão antes da publicação.
+
+Sobre o código publicado, com o número 1.0.2:
+
+- A suíte completa do motor passou: 3.178 testes, 19 pulados, nenhuma falha.
+- As suítes dos oito SDKs (Software Development Kits) passaram contra um servidor sem autenticação, e os manifestos conferem.
+- A atualização de um cluster de três nós desde a 1.0.1, um nó de cada vez e com escrita contínua, passou em 10 de 10 rodadas sem escrita perdida. Os três nós rodaram na mesma máquina.
+- Um volume gravado pela imagem publicada da 1.0.1 foi aberto pela versão nova, em um nó: os registros e o índice colunar conferiram, o token de leitura criado antes passou a seguir as restrições, o embedding com chave `AXON_` passou a ser recusado no uso sem enviar nada ao provedor, e a exportação, a importação num banco de dados novo e o reinício conferiram.
+- O ponta a ponta do AxonBase Enterprise 0.11.0, na execução oficial, passou: restauração a um instante com 8 verificações, backup em cluster com 13 e restauração física com 4, nenhuma falha.
+
+Ainda não foram verificados nesta versão: os portões de desempenho e o cluster em máquinas separadas.
