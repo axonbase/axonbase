@@ -6622,6 +6622,10 @@ return score;
         if (column.equals(def.shardBy())) {
             throw errorStmt(Messages.get("stmt_drop_column_indexed", column, "SHARD BY"));
         }
+        String use = ColumnReferences.find(db.catalog(), def, column);
+        if (use != null) {
+            throw errorStmt(Messages.get("stmt_drop_column_referenced", column, use));
+        }
     }
 
     /** Apaga dos registros os valores das colunas removidas. Não é uma escrita do usuário: não dispara eventos. */

@@ -32,6 +32,9 @@ Regra geral para as decisões de comportamento: **nada pode ser aceito e ignorad
 9. `DEFINE FIELD` sobre coluna com `NOT NULL` tira a restrição em silêncio.
 10. `MODIFY COLUMN` de tipo não confere os dados existentes: recusar se algum registro não couber.
 11. `DROP COLUMN` não apaga os valores gravados.
+
+    Complemento: como os valores agora saem, `DROP COLUMN` é recusado quando a coluna é citada em `PERMISSIONS`, Data Rule, `CHECK`, `ASSERT` de outra coluna ou evento, e o erro diz onde. A procura é por nome e erra para o lado da recusa.
+
 12. `SELECT` em tabela removida devolve `[]` e a recria; `ALTER TABLE` com nome errado cria a tabela. Leitura nunca cria; `ALTER` em tabela inexistente é erro.
 
 ## Grupo 3: gravação e consultas
