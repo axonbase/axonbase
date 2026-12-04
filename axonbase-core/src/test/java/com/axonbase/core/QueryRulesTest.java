@@ -66,6 +66,17 @@ class QueryRulesTest {
     }
 
     @Test
+    void returnAfterValeEmTodaEscrita() {
+        run("CREATE t:5 SET q = 1 RETURN AFTER");
+        run("INSERT INTO t {id: '6', q: 1} return after");
+        run("UPSERT t:7 SET q = 1 RETURN After");
+        assertEquals(9L, run("UPDATE ONLY t:5 SET q = 9 RETURN AFTER").asObject().get("q").asLong());
+        run("RELATE t:1->liga->t:2 RETURN AFTER");
+        run("DELETE t:7 RETURN AFTER");
+        assertEquals(4, size("SELECT * FROM t"));
+    }
+
+    @Test
     void returnNaoSuportadoERecusadoAntesDeGravar() {
         refused("UPDATE t:1 SET q = 40 RETURN DIFF");
         refused("UPDATE t:1 SET q = 40 RETURN nome");

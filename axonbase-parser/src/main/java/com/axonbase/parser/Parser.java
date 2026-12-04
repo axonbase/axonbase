@@ -2442,7 +2442,9 @@ public final class Parser {
         if (matchKeyword("before")) {
             return new ReturnSpec(ReturnKind.BEFORE, null);
         }
-        if (matchKeyword("after")) {
+        // "after" não é palavra reservada: chega como identificador e viraria uma expressão
+        if (peek().text() != null && "after".equalsIgnoreCase(peek().text())) {
+            pos++;
             return ReturnSpec.AFTER;
         }
         if (matchKeyword("none")) {
