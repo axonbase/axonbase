@@ -7359,11 +7359,11 @@ return score;
             if (id.name().equals("*")) {
                 return ridAsValue(doc.id());
             }
-            AxonValue fv = fieldValue(doc.current(), id.name());
-            if (!fv.isNone() && !fv.isNull()) {
-                return fv;
-            }
-            return doc.current();
+            // só o nome da tabela do próprio registro vale como qualificador (tabela.campo). Um campo que falta não
+            // pode cair no registro: dono.equipe leria o equipe dele e liberaria o que a política nega
+            boolean qualifier = id.name().equals(doc.id().table())
+                && !(doc.current().isObject() && doc.current().asObject().containsKey(id.name()));
+            return qualifier ? doc.current() : fieldValue(doc.current(), id.name());
         }
         return eval(base);
     }

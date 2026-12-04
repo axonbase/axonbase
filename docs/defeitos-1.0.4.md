@@ -49,3 +49,9 @@ Regra geral para as decisões de comportamento: **nada pode ser aceito e ignorad
 25. `HAVING` sem `GROUP` dá mensagem errada; campo solto ao lado de agregado vem de um registro qualquer; `WHERE sum(x) > n` devolve `[]`; `HAVING` por coluna não agrupada não filtra nem avisa.
 26. `SELECT * FROM comprou` devolveu `[]` depois de um `RELATE` (investigar antes de corrigir).
 27. `UPSERT id ... WHERE` cria o registro mesmo com condição não atendida (investigar; manter se for intencional e documentado).
+
+## Achados durante a correção do item 1
+
+28. **Segurança.** Caminho cujo primeiro campo falta (ou é nulo) lia o campo de mesmo nome do próprio registro: com a Data Rule `dono.equipe = 'a'`, um registro sem `dono` e com `equipe = 'a'` era liberado. Valia também para `PERMISSIONS` e `WHERE`.
+
+    **Resolvido.** O caminho dá nulo. Só o nome da tabela do próprio registro continua valendo como qualificador (`tabela.campo`). Consultas ou políticas que dependiam do comportamento antigo passam a não selecionar o registro; as com negação (`dono.bloqueado != true`) continuam aceitando o nulo.

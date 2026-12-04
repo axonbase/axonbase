@@ -338,7 +338,9 @@ final class GroupAggregation {
             for (int i = 0; i < specs.size(); i++) {
                 body.put(SLOT + i, g.states[i].result());
             }
-            Document ctx = row(body);
+            // a linha do grupo mantém a tabela, para tabela.campo continuar valendo
+            String table = rep.id().table();
+            Document ctx = row(table, body);
             Map<String, AxonValue> row = new LinkedHashMap<>();
             for (int i : hiddenGroups) {
                 row.put("group." + i, rowEval.eval(groupExprs.get(i), rep));
@@ -351,7 +353,7 @@ final class GroupAggregation {
                 // apelidos do SELECT valem em HAVING e ORDER BY e têm prioridade sobre colunas de mesmo nome
                 Map<String, AxonValue> visible = new LinkedHashMap<>(body);
                 visible.putAll(row);
-                ctxWithOutput = row(visible);
+                ctxWithOutput = row(table, visible);
             }
             if (having != null && !rowEval.truthy(rowEval.eval(having, ctxWithOutput))) {
                 continue;
@@ -384,12 +386,12 @@ final class GroupAggregation {
         };
     }
 
-    private static Document row(Map<String, AxonValue> body) {
-        return new Document(new RecordId(ROW_TABLE, AxonValue.num(0)), AxonValue.object(body));
+    private static Document row(String table, Map<String, AxonValue> body) {
+        return new Document(new RecordId(table, AxonValue.num(0)), AxonValue.object(body));
     }
 
     private static Document emptyRow() {
-        return row(Map.of());
+        return row(ROW_TABLE, Map.of());
     }
 
     /** Chave estável de um valor: 1 e 1.0 são o mesmo grupo e o mesmo valor distinto. */
