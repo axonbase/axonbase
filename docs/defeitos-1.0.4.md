@@ -8,6 +8,15 @@ Regra geral para as decisões de comportamento: **nada pode ser aceito e ignorad
 ## Grupo 1: ligações, tipos e conversões
 
 1. Campo que recebe `cliente:ana` é gravado como texto: `cliente.nome` volta nulo, `FETCH` não expande, `type::is::record` é falso. Dados já gravados precisam continuar legíveis, e um texto comum parecido com identificador (`'a:b'`) não pode virar ligação.
+
+   **Resolvido.** A ligação guardada em campo é marcada no disco com `$record`, preservando o tipo da chave. O `id` do próprio registro continua texto, e o JSON (JavaScript Object Notation) entregue ao cliente não muda.
+   - Dado gravado até a 1.0.3 continua texto, sem migração. Filtros, ordenação, agrupamento e `DISTINCT` tratam esse texto e a ligação como o mesmo valor.
+   - Navegação (`dono.nome`), `FETCH` e travessias passam a funcionar sobre ligações novas, inclusive em `PERMISSIONS` e Data Rules. Uma política que antes negava porque a navegação dava nulo pode passar a liberar, e uma com negação (`dono.bloqueado != true`) pode passar a negar.
+   - Texto antigo não é seguido por navegação, `FETCH` nem política: continua como na 1.0.3 até ser regravado como ligação.
+   - `type::is::string` sobre ligação nova responde falso.
+   - A exportação lógica, a compensação de saga e a escrita em participante remoto emitem a ligação como literal.
+   - Voltar para a 1.0.3: chave de texto que não parece número é lida como ligação; chave numérica ou de outro tipo aparece como objeto `{"$record": [...]}`.
+
 2. Coluna `decimal` aceita texto; `uuid` e tipo inexistente são aceitos sem validar.
 3. `<tipo> campo` usa o nome do campo, não o valor (inclui `<string> id`).
 4. `<datetime> 'texto'` continua texto; `<float> 'abc'` e `<number> '12'` falham com mensagem confusa. Converter quando o texto for válido e recusar com mensagem clara quando não for.

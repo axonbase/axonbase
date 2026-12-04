@@ -127,13 +127,21 @@ class DataRuleBypassTest {
     }
 
     @Test
-    void linkGuardadoEmCampoNaoESeguidoPelaRegraENega() {
-        // limite do motor, anterior a esta versão: o record id gravado num campo volta como texto
+    void linkGuardadoEmCampoESeguidoPelaRegra() {
+        // até a 1.0.3 o record id gravado num campo voltava como texto e a regra negava tudo
         Datastore ds = ds();
         ds.execute("CREATE u:1 CONTENT {equipe: 'a'}", admin(), null);
-        ds.execute("CREATE d:1 CONTENT {dono: u:1}", admin(), null);
+        ds.execute("CREATE u:2 CONTENT {equipe: 'b'}", admin(), null);
+        ds.execute("CREATE d:1 CONTENT {nome: 'um', dono: u:1}", admin(), null);
+        ds.execute("CREATE d:2 CONTENT {nome: 'dois', dono: u:2}", admin(), null);
+        // texto, como o que ficou gravado antes: não vira ligação e continua negado
+        ds.execute("CREATE d:3 CONTENT {nome: 'tres', dono: 'u:1'}", admin(), null);
         ds.execute("CREATE DATA RULE equipe_a APPLY dono.equipe = 'a'", admin(), null);
-        assertEquals(0, ds.execute("SELECT * FROM d", restricted("equipe_a", "main"), null).asArray().size());
+
+        AxonValue rows = ds.execute("SELECT * FROM d", restricted("equipe_a", "main"), null);
+
+        assertEquals(1, rows.asArray().size());
+        assertEquals("um", rows.asArray().get(0).asObject().get("nome").asString());
     }
 
     @Test

@@ -142,16 +142,17 @@ public final class Functions {
             case "array::at" -> at(items(arg(args, 0)), (int) lng(arg(args, 1)));
             case "array::concat" -> AxonValue.array(concat(items(arg(args, 0)), items(arg(args, 1))));
             case "array::complement" -> AxonValue.array(items(arg(args, 0)).stream()
-                .filter(v -> !items(arg(args, 1)).contains(v)).toList());
+                .filter(v -> !holds(items(arg(args, 1)), v)).toList());
             case "array::difference" -> AxonValue.array(difference(items(arg(args, 0)), items(arg(args, 1))));
-            case "array::distinct" -> AxonValue.array(items(arg(args, 0)).stream().distinct().toList());
-            case "array::find_index" -> AxonValue.num(items(arg(args, 0)).indexOf(arg(args, 1)));
+            case "array::distinct" -> AxonValue.array(distinct(items(arg(args, 0))));
+            case "array::find_index" -> AxonValue.num(items(arg(args, 0)).stream().map(AxonValue::linksAsText)
+                .toList().indexOf(arg(args, 1).linksAsText()));
             case "array::first" -> at(items(arg(args, 0)), 0);
             case "array::last" -> at(items(arg(args, 0)), items(arg(args, 0)).size() - 1);
             case "array::flatten" -> AxonValue.array(flatten(items(arg(args, 0))));
             case "array::insert" -> insert(items(arg(args, 0)), arg(args, 1), args);
-            case "array::intersect" -> AxonValue.array(items(arg(args, 0)).stream()
-                .filter(items(arg(args, 1))::contains).distinct().toList());
+            case "array::intersect" -> AxonValue.array(distinct(items(arg(args, 0)).stream()
+                .filter(v -> holds(items(arg(args, 1)), v)).toList()));
             case "array::join" -> AxonValue.str(joinWithSeparator(args));
             case "array::len", "array::length" -> AxonValue.num(items(arg(args, 0)).size());
             case "array::max" -> items(arg(args, 0)).stream().max(Comparator.naturalOrder()).orElse(AxonValue.nul());
@@ -164,8 +165,7 @@ public final class Functions {
             case "array::sort" -> AxonValue.array(sorted(items(arg(args, 0)), false));
             case "array::sort::asc" -> AxonValue.array(sorted(items(arg(args, 0)), false));
             case "array::sort::desc" -> AxonValue.array(sorted(items(arg(args, 0)), true));
-            case "array::union" -> AxonValue.array(concat(items(arg(args, 0)), items(arg(args, 1)))
-                .stream().distinct().toList());
+            case "array::union" -> AxonValue.array(distinct(concat(items(arg(args, 0)), items(arg(args, 1)))));
 
             // ----------------------------------------------------------
             // object
@@ -641,9 +641,21 @@ public final class Functions {
 
     private static List<AxonValue> difference(List<AxonValue> a, List<AxonValue> b) {
         List<AxonValue> out = new ArrayList<>();
-        a.stream().filter(v -> !b.contains(v)).forEach(out::add);
-        b.stream().filter(v -> !a.contains(v)).forEach(out::add);
+        a.stream().filter(v -> !holds(b, v)).forEach(out::add);
+        b.stream().filter(v -> !holds(a, v)).forEach(out::add);
         return out;
+    }
+
+    /** Pertença em que a ligação e o texto dela são o mesmo item. */
+    private static boolean holds(List<AxonValue> list, AxonValue value) {
+        AxonValue wanted = value.linksAsText();
+        return list.stream().anyMatch(item -> item.linksAsText().equals(wanted));
+    }
+
+    /** Sem repetidos, ficando a primeira ocorrência de cada item. */
+    private static List<AxonValue> distinct(List<AxonValue> list) {
+        java.util.Set<AxonValue> seen = new java.util.HashSet<>();
+        return list.stream().filter(item -> seen.add(item.linksAsText())).toList();
     }
 
     private static List<AxonValue> flatten(List<AxonValue> list) {

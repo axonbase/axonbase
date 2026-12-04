@@ -30,7 +30,8 @@ public final class FileBackend implements KvBackend {
             var parsed = com.axonbase.value.AxonJson.parseDocument(json);
             if (parsed.isObject()) {
                 for (var e : parsed.asObject().entrySet()) {
-                    data.put(e.getKey(), com.axonbase.value.AxonJson.write(e.getValue()).getBytes(StandardCharsets.UTF_8));
+                    // encodeStored: uma ligação lida do arquivo não pode voltar a ser texto
+                    data.put(e.getKey(), com.axonbase.value.AxonJson.encodeStored(e.getValue()));
                 }
             }
         } catch (IOException ex) {

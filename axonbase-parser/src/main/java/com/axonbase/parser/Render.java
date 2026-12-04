@@ -1019,10 +1019,10 @@ public final class Render {
     /**
      * Literal AxonQL que, avaliado, devolve o mesmo valor com o mesmo tipo. É o que o dump lógico usa no conteúdo
      * dos registros: o JSON escreveria decimais, datas e outros tipos num objeto marcado, que a AxonQL lê como
-     * objeto. A exceção é a referência a registro, que sai como o texto que o armazenamento guarda.
+     * objeto.
      */
     public static String value(AxonValue v) {
-        return AxonQlText.storedValue(v);
+        return AxonQlText.value(v);
     }
 
     /** Chave de um record id como texto que volta a ser lido na posição de chave. */

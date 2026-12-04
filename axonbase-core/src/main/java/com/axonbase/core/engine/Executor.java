@@ -4682,14 +4682,15 @@ return score;
             return List.of();
         }
         String table = tableName(sel.from());
-        AxonValue probe = AxonValue.object(Map.of(field, value));
-        String prefix = uniqueIndexPrefix(db, table, index, probe);
-        if (prefix == null) {
-            return List.of();
+        // a entrada pode ter saído do texto ou da ligação: procura todas as formas do valor
+        Set<String> rowKeys = new LinkedHashSet<>();
+        for (String prefix : uniqueIndexForms(db, table, index, AxonValue.object(Map.of(field, value)))) {
+            for (String key : records(db).keysWithPrefix(prefix)) {
+                rowKeys.add(key.substring(prefix.length()));
+            }
         }
         List<Document> docs = new ArrayList<>();
-        for (String key : records(db).keysWithPrefix(prefix)) {
-            String keyPart = key.substring(prefix.length());
+        for (String keyPart : rowKeys) {
             Document doc = loadDoc(db, new RecordId(table, parseKey(keyPart)));
             if (doc != null) {
                 docs.add(doc);
@@ -6601,7 +6602,7 @@ return score;
         if (t.startsWith("record") || t.startsWith("vector") || t.startsWith("geometry")) {
             return true;
         }
-        return coerced.equals(value) || coerced.isNumber() && value.isNumber() && coerced.compareTo(value) == 0;
+        return sameValue(coerced, value) || coerced.isNumber() && value.isNumber() && coerced.compareTo(value) == 0;
     }
 
     private void checkDroppable(Database db, Catalog.TableDef def, String column) {
@@ -7606,7 +7607,16 @@ return score;
         } else {
             left = operand.apply(b.left());
         }
-        return binaryOp(b.op(), left, operand.apply(b.right()));
+        AxonValue right = operand.apply(b.right());
+        // sobre um campo, CONTAINS procura no texto da ligação, como quando ela era gravada como texto. O resultado de
+        // uma travessia continua comparado por inteiro: um trecho do id não basta
+        switch (b.op()) {
+            case CONTAIN, NOT_CONTAIN, CONTAIN_ALL, CONTAIN_ANY, CONTAIN_NONE -> left = fieldText(b.left(), left);
+            case INSIDE, NOT_INSIDE, ALL_INSIDE, ANY_INSIDE, NONE_INSIDE -> right = fieldText(b.right(), right);
+            default -> {
+            }
+        }
+        return binaryOp(b.op(), left, right);
     }
 
     private static boolean rootsAtParam(Expr e) {
@@ -7675,12 +7685,19 @@ return score;
         return AxonValue.bool(c != null && accepts.test(c));
     }
 
+    private static AxonValue fieldText(Expr source, AxonValue value) {
+        boolean field = source instanceof Expr.Ident || source instanceof Expr.Idiom i && i.base() instanceof Expr.Ident
+            && i.parts().stream().allMatch(p -> p instanceof Expr.Part.Field);
+        return field && value != null && value.isRecordId()
+            ? AxonValue.str(value.asRecordId().toString()) : value;
+    }
+
     private AxonValue binaryOp(Expr.BinaryOp op, AxonValue l, AxonValue r) {
         return switch (op) {
             case AND -> truthy(l) && truthy(r) ? AxonValue.bool(true) : AxonValue.bool(false);
             case OR -> truthy(l) || truthy(r) ? AxonValue.bool(true) : AxonValue.bool(false);
             case EQ -> AxonValue.bool(equal(l, r));
-            case EQ_EXACT -> AxonValue.bool(l.equals(r));
+            case EQ_EXACT -> AxonValue.bool(sameValue(l, r));
             case NE -> AxonValue.bool(!equal(l, r));
             case LT -> comparison(l, r, c -> c < 0);
             case GT -> comparison(l, r, c -> c > 0);
@@ -7773,10 +7790,10 @@ return score;
             // índice HNSW ou da distância, então a condição em si deixa passar todo vetor
             return true;
         }
-        if (!text.isString() || !query.isString()) {
+        if (!(text.isString() || text.isRecordId()) || !query.isString()) {
             return false;
         }
-        String haystack = text.asString().toLowerCase(java.util.Locale.ROOT);
+        String haystack = Functions.text(text).toLowerCase(java.util.Locale.ROOT);
         for (String term : query.asString().toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\p{N}_]+")) {
             if (!term.isBlank() && !haystack.contains(term)) {
                 return false;
@@ -7824,7 +7841,22 @@ return score;
         if (a.isString() && b.isRecordId()) {
             return b.asRecordId().toString().equals(a.asString());
         }
-        return a.equals(b);
+        return sameValue(a, b);
+    }
+
+    /**
+     * Igualdade de tipo exato, salvo entre ligação e o texto dela, que dados gravados até a 1.0.3 ainda têm. Entre duas
+     * ligações vale a identidade: {@code t:'1'} não é {@code t:1}.
+     */
+    private static boolean sameValue(AxonValue a, AxonValue b) {
+        if (a.isRecordId() && b.isRecordId()) {
+            return a.equals(b);
+        }
+        if (a.isRecordId() && b.isString() || a.isString() && b.isRecordId()) {
+            return a.toString().equals(b.isString() ? b.asString() : "")
+                || b.toString().equals(a.isString() ? a.asString() : "");
+        }
+        return a.equals(b) || a.linksAsText().equals(b.linksAsText());
     }
 
     private AxonValue add(AxonValue l, AxonValue r) {
@@ -7834,7 +7866,7 @@ return score;
         if (r.isDatetime() && l.isDuration()) {
             return AxonValue.datetime(r.asInstant().plusMillis(l.asDuration().millis()));
         }
-        if (l.isString() || r.isString()) {
+        if (l.isString() || r.isString() || l.isRecordId() && r.isRecordId()) {
             return Arith.concat(l, r);
         }
         return Arith.add(l, r);
@@ -8424,8 +8456,9 @@ return score;
         return new Document(rid, record);
     }
 
+    /** Os bytes de um registro ou das propriedades de uma aresta: as ligações são gravadas como ligações. */
     private byte[] encode(AxonValue v) {
-        return AxonJson.encode(v);
+        return AxonJson.encodeStored(v);
     }
 
     private AxonValue decode(byte[] b) {
@@ -8885,8 +8918,8 @@ return score;
         }
         for (String column : columns) {
             AxonValue value = record.asObject().get(column);
-            if (value != null && value.isString()) {
-                for (String term : analyze(value.asString(), analyzer)) {
+            if (value != null && (value.isString() || value.isRecordId())) {
+                for (String term : analyze(Functions.text(value), analyzer)) {
                     freq.merge(term, 1, Integer::sum);
                 }
             }

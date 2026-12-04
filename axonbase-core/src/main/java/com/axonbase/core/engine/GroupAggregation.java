@@ -400,7 +400,7 @@ final class GroupAggregation {
         if (v.isNumber()) {
             return "n" + v.asDecimal().stripTrailingZeros().toPlainString();
         }
-        return "t" + v;
+        return "t" + v.linksAsText();
     }
 
     // ----------------------------------------------------------------- acumuladores

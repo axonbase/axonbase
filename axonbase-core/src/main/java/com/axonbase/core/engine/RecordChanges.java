@@ -122,7 +122,8 @@ final class RecordChanges {
             case "copy" -> add(document, path,
                 get(document, pointer(text(fields, "from", operation), operation), operation), operation);
             case "test" -> {
-                if (!get(document, path, operation).equals(required(fields, "value", operation))) {
+                if (!get(document, path, operation).linksAsText()
+                    .equals(required(fields, "value", operation).linksAsText())) {
                     throw refused("stmt_patch_test_failed", operation);
                 }
                 yield document;

@@ -413,10 +413,68 @@ public final class AxonValue implements Comparable<AxonValue> {
         return 31 * type.hashCode() + java.util.Objects.hashCode(comparablePayload());
     }
 
+    /**
+     * O valor com cada ligação a registro trocada pelo texto {@code tabela:chave}, que é como versões até a 1.0.3 a
+     * gravavam: serve para agrupar e comparar juntos o texto antigo e a ligação. A chave de texto com cara de número
+     * continua ligação, para {@code t:'1'} não se confundir com {@code t:1}. Sem ligações, devolve o próprio valor.
+     */
+    public AxonValue linksAsText() {
+        switch (type) {
+            case RECORD_ID -> {
+                RecordId id = (RecordId) value;
+                return isNumericTextKey(id.key()) ? this : str(id.toString());
+            }
+            case ARRAY, SET -> {
+                List<AxonValue> items = asListMe();
+                List<AxonValue> out = items.stream().map(AxonValue::linksAsText).toList();
+                for (int i = 0; i < out.size(); i++) {
+                    if (out.get(i) != items.get(i)) {
+                        return type == AxonType.ARRAY ? array(out) : set(out);
+                    }
+                }
+                return this;
+            }
+            case OBJECT -> {
+                Map<String, AxonValue> out = new LinkedHashMap<>();
+                boolean changed = false;
+                for (Map.Entry<String, AxonValue> e : asObject().entrySet()) {
+                    AxonValue text = e.getValue().linksAsText();
+                    changed |= text != e.getValue();
+                    out.put(e.getKey(), text);
+                }
+                return changed ? object(out) : this;
+            }
+            default -> {
+                return this;
+            }
+        }
+    }
+
+    /** Chave de registro que é um texto escrito como um número, como em {@code t:'1'}. */
+    static boolean isNumericTextKey(Object key) {
+        Object raw = key instanceof AxonValue v ? (v.type == AxonType.STRING ? v.value : null) : key;
+        if (!(raw instanceof String text)) {
+            return false;
+        }
+        try {
+            new BigDecimal(text);
+            return true;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
     @Override
     public int compareTo(AxonValue o) {
         if (type != o.type) {
-            return type.ordinal() - o.type.ordinal();
+            // a ligação ordena junto dos textos, onde as versões anteriores a punham
+            if (type == AxonType.RECORD_ID && o.type == AxonType.STRING) {
+                return value.toString().compareTo(o.asString());
+            }
+            if (type == AxonType.STRING && o.type == AxonType.RECORD_ID) {
+                return asString().compareTo(o.value.toString());
+            }
+            return rank(type) - rank(o.type);
         }
         return switch (type) {
             case NONE, NULL -> 0;
@@ -433,6 +491,10 @@ public final class AxonValue implements Comparable<AxonValue> {
             case BYTES -> java.util.Arrays.compare((byte[]) value, (byte[]) o.value);
             default -> 0;
         };
+    }
+
+    private static int rank(AxonType t) {
+        return (t == AxonType.RECORD_ID ? AxonType.STRING : t).ordinal();
     }
 
     private List<AxonValue> asListMe() {
