@@ -7611,8 +7611,20 @@ return score;
         // sobre um campo, CONTAINS procura no texto da ligação, como quando ela era gravada como texto. O resultado de
         // uma travessia continua comparado por inteiro: um trecho do id não basta
         switch (b.op()) {
-            case CONTAIN, NOT_CONTAIN, CONTAIN_ALL, CONTAIN_ANY, CONTAIN_NONE -> left = fieldText(b.left(), left);
-            case INSIDE, NOT_INSIDE, ALL_INSIDE, ANY_INSIDE, NONE_INSIDE -> right = fieldText(b.right(), right);
+            case CONTAIN, NOT_CONTAIN, CONTAIN_ALL, CONTAIN_ANY, CONTAIN_NONE -> {
+                left = fieldText(b.left(), left);
+                // procurada num texto ou nas chaves de um objeto, a ligação vale o texto dela: sem isso um
+                // NOT CONTAINS sobre uma lista de bloqueio passaria a liberar
+                if (textual(left)) {
+                    right = needleText(b.right(), right);
+                }
+            }
+            case INSIDE, NOT_INSIDE, ALL_INSIDE, ANY_INSIDE, NONE_INSIDE -> {
+                right = fieldText(b.right(), right);
+                if (textual(right)) {
+                    left = needleText(b.left(), left);
+                }
+            }
             default -> {
             }
         }
@@ -7686,10 +7698,44 @@ return score;
     }
 
     private static AxonValue fieldText(Expr source, AxonValue value) {
-        boolean field = source instanceof Expr.Ident || source instanceof Expr.Idiom i && i.base() instanceof Expr.Ident
-            && i.parts().stream().allMatch(p -> p instanceof Expr.Part.Field);
-        return field && value != null && value.isRecordId()
+        return isStoredField(source) && value != null && value.isRecordId()
             ? AxonValue.str(value.asRecordId().toString()) : value;
+    }
+
+    /** Um campo de registro, por nome ou caminho; o resultado de uma travessia ou função não é. */
+    private static boolean isStoredField(Expr source) {
+        if (source instanceof Expr.Ident) {
+            return true;
+        }
+        return source instanceof Expr.Idiom i
+            && (i.base() instanceof Expr.Ident || i.base() instanceof Expr.Param p
+                && Set.of("before", "after", "this", "parent").contains(p.name()))
+            && i.parts().stream().allMatch(part -> part instanceof Expr.Part.Field);
+    }
+
+    private static boolean textual(AxonValue haystack) {
+        return haystack != null && (haystack.isString() || haystack.isObject());
+    }
+
+    /** O que se procura, com as ligações vindas de campos trocadas pelo texto; vale para os itens de uma lista. */
+    private static AxonValue needleText(Expr source, AxonValue value) {
+        if (value == null) {
+            return null;
+        }
+        if (source instanceof Expr.ArrayLit list && value.isArray() && list.items().size() == value.asArray().size()) {
+            List<AxonValue> out = new ArrayList<>();
+            for (int i = 0; i < list.items().size(); i++) {
+                out.add(needleText(list.items().get(i), value.asArray().get(i)));
+            }
+            return AxonValue.array(out);
+        }
+        if (isStoredField(source)) {
+            return value.isArray()
+                ? AxonValue.array(value.asArray().stream().map(item -> item.isRecordId()
+                    ? AxonValue.str(item.asRecordId().toString()) : item).toList())
+                : fieldText(source, value);
+        }
+        return value;
     }
 
     private AxonValue binaryOp(Expr.BinaryOp op, AxonValue l, AxonValue r) {

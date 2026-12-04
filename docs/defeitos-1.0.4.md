@@ -14,6 +14,7 @@ Regra geral para as decisões de comportamento: **nada pode ser aceito e ignorad
    - Navegação (`dono.nome`), `FETCH` e travessias passam a funcionar sobre ligações novas, inclusive em `PERMISSIONS` e Data Rules. Uma política que antes negava porque a navegação dava nulo pode passar a liberar, e uma com negação (`dono.bloqueado != true`) pode passar a negar.
    - Texto antigo não é seguido por navegação, `FETCH` nem política: continua como na 1.0.3 até ser regravado como ligação.
    - Em AxonPL, a ligação vale o mesmo que o texto em `==`, `!=`, `in`, chave de dicionário, métodos de texto e `json.dumps`. `type(valor)` continua informando `record`, e a ligação usada como chave ou item de conjunto passa a ser o texto.
+   - `NOT CONTAINS` e `NOT IN` de um campo com ligação contra texto ou objeto procuram o texto da ligação, e não liberam o que antes bloqueavam.
    - `type::is::string` sobre ligação nova responde falso.
    - A exportação lógica, a compensação de saga e a escrita em participante remoto emitem a ligação como literal.
    - Voltar para a 1.0.3: chave de texto que não parece número é lida como ligação; chave numérica ou de outro tipo aparece como objeto `{"$record": [...]}`.
