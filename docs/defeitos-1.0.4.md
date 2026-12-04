@@ -1,0 +1,42 @@
+# Defeitos a corrigir na 1.0.4
+
+Achados na 1.0.3 durante a produção do treinamento 02 (03/12/2026). Ordem do dono: corrigir todos.
+Provas em `axonbase-academy/videos/02-axonql-fundamentos/saidas/` (`topico-N.log` e `sondagens/`).
+
+Regra geral para as decisões de comportamento: **nada pode ser aceito e ignorado, nem falhar em silêncio**. Quando o motor não implementa algo, recusa com erro claro. Valem a documentação do site e o código atual como referência do que cada recurso promete.
+
+## Grupo 1: ligações, tipos e conversões
+
+1. Campo que recebe `cliente:ana` é gravado como texto: `cliente.nome` volta nulo, `FETCH` não expande, `type::is::record` é falso. Dados já gravados precisam continuar legíveis, e um texto comum parecido com identificador (`'a:b'`) não pode virar ligação.
+2. Coluna `decimal` aceita texto; `uuid` e tipo inexistente são aceitos sem validar.
+3. `<tipo> campo` usa o nome do campo, não o valor (inclui `<string> id`).
+4. `<datetime> 'texto'` continua texto; `<float> 'abc'` e `<number> '12'` falham com mensagem confusa. Converter quando o texto for válido e recusar com mensagem clara quando não for.
+
+## Grupo 2: definição de tabelas e restrições
+
+5. `CHECK` de coluna com função (`string::len(codigo) >= 5`) aceita valor inválido.
+6. `ALTER TABLE ... ADD CONSTRAINT nome CHECK (...)` cria uma coluna chamada `CONSTRAINT`.
+7. `MODIFY COLUMN ... NULL` não retira o `NOT NULL`.
+8. `FOREIGN KEY (...) REFERENCES` no nível da tabela é aceito e ignorado: recusar.
+9. `DEFINE FIELD` sobre coluna com `NOT NULL` tira a restrição em silêncio.
+10. `MODIFY COLUMN` de tipo não confere os dados existentes: recusar se algum registro não couber.
+11. `DROP COLUMN` não apaga os valores gravados.
+12. `SELECT` em tabela removida devolve `[]` e a recria; `ALTER TABLE` com nome errado cria a tabela. Leitura nunca cria; `ALTER` em tabela inexistente é erro.
+
+## Grupo 3: gravação e consultas
+
+13. `INSERT INTO t VALUES (...)` sem lista de colunas responde `[]` e não grava: recusar.
+14. `UPSERT` com `SET estoque = estoque + 1` em registro inexistente falha com "recebeu table".
+15. `UPDATE ONLY` ignora o `ONLY`; `ONLY` em `SELECT` deve seguir uma regra única e documentada.
+16. `RETURN DIFF`, `RETURN <campo>` e `RETURN <expressão>` são ignorados: implementar ou recusar.
+17. `ORDER BY` por apelido de campo simples é ignorado.
+18. `?:` é aceito e sempre devolve `null`.
+19. `START -1` devolve erro interno.
+20. `5 IN 1..10` devolve `null`.
+21. Data comparada com texto devolve todos os registros; `preco < '10'` também. Comparação entre tipos incompatíveis não pode selecionar tudo.
+22. Variável inexistente não dá erro.
+23. Funções não validam argumentos (`math::round('doze')` devolve 0, `string::uppercase()` devolve vazio, argumento a mais é ignorado).
+24. `SELECT ... FROM type::record(...)` é erro de sintaxe.
+25. `HAVING` sem `GROUP` dá mensagem errada; campo solto ao lado de agregado vem de um registro qualquer; `WHERE sum(x) > n` devolve `[]`; `HAVING` por coluna não agrupada não filtra nem avisa.
+26. `SELECT * FROM comprou` devolveu `[]` depois de um `RELATE` (investigar antes de corrigir).
+27. `UPSERT id ... WHERE` cria o registro mesmo com condição não atendida (investigar; manter se for intencional e documentado).

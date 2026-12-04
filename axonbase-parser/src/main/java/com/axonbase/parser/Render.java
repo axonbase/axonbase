@@ -545,6 +545,7 @@ public final class Render {
                             sb.append(" MODIFY COLUMN ").append(id(mc.name())).append(' ')
                                 .append(typeText(mc.type().toUpperCase()));
                             if (mc.notNull()) sb.append(" NOT NULL");
+                            if (mc.nullable()) sb.append(" NULL");
                             if (mc.defaultExpr() != null) sb.append(" DEFAULT ").append(expr(mc.defaultExpr()));
                             if (mc.checkExpr() != null) sb.append(" CHECK (").append(expr(mc.checkExpr())).append(')');
                         }

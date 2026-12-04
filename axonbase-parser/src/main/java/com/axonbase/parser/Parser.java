@@ -751,7 +751,27 @@ public final class Parser {
         if (expr instanceof Expr.Unary u) {
             return new Expr.Unary(u.op(), rewriteCheckExpr(u.operand(), colName));
         }
+        if (expr instanceof Expr.Call call) {
+            return new Expr.Call(call.name(), rewriteCheckExprs(call.args(), colName));
+        }
+        if (expr instanceof Expr.Cast cast) {
+            return new Expr.Cast(cast.type(), rewriteCheckExpr(cast.operand(), colName));
+        }
+        if (expr instanceof Expr.ArrayLit array) {
+            return new Expr.ArrayLit(rewriteCheckExprs(array.items(), colName));
+        }
+        if (expr instanceof Expr.Idiom idiom) {
+            return new Expr.Idiom(rewriteCheckExpr(idiom.base(), colName), idiom.parts());
+        }
+        if (expr instanceof Expr.Range range) {
+            return new Expr.Range(rewriteCheckExpr(range.start(), colName), rewriteCheckExpr(range.end(), colName),
+                range.inclusive(), range.skipStart());
+        }
         return expr;
+    }
+
+    private static List<Expr> rewriteCheckExprs(List<Expr> exprs, String colName) {
+        return exprs.stream().map(e -> rewriteCheckExpr(e, colName)).toList();
     }
 
     private Statement parseInsert() {
@@ -1794,16 +1814,17 @@ public final class Parser {
                     String colName = expectIdentOrString();
                     String colType = parseSqlColumnType();
                     boolean isNotNull = false;
+                    boolean nullable = false;
                     Expr defaultExpr = null;
                     Expr checkExpr = null;
                     while (true) {
                         if (matchKeyword("not")) { expectKeyword("null"); isNotNull = true; }
-                        else if (matchKeyword("null")) { /* ignore */ }
+                        else if (matchKeyword("null")) { nullable = true; }
                         else if (matchKeyword("default")) { defaultExpr = parseExpr(); }
                         else if (matchKeyword("check")) { expect(TokenType.LPAREN); checkExpr = rewriteCheckExpr(parseExpr(), colName); expect(TokenType.RPAREN); }
                         else { break; }
                     }
-                    ops.add(new Statement.ModifyColumn(colName, colType, isNotNull, defaultExpr, checkExpr));
+                    ops.add(new Statement.ModifyColumn(colName, colType, isNotNull, nullable, defaultExpr, checkExpr));
                 } else {
                     break;
                 }

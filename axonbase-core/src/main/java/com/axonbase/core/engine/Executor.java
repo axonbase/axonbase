@@ -974,7 +974,6 @@ public final class Executor {
         if (table.isEmpty()) {
             throw errorStmt(Messages.get("stmt_live_table_required"));
         }
-        ensureTable(db, table);
         // FROM t:chave acompanha só aquele registro; a chave é resolvida agora, com as variáveis de quem assina
         String watched = lv.select().from() instanceof Expr.RecordId target
             && (target.key() instanceof Expr.Literal || target.key() instanceof Expr.Ident
@@ -2772,7 +2771,6 @@ public final class Executor {
 
     private GroupAggregation streamAggregate(Database db, Statement.Select sel) {
         String table = ((Expr.Ident) sel.from()).name();
-        ensureTable(db, table);
         GroupAggregation aggregation = new GroupAggregation(sel, groupRowEval(), this::fieldName);
         List<Expr> rules = dataRulePredicates();
         Expr combinedRules = rules.isEmpty() ? null : rules.size() == 1 ? rules.get(0) : Expr.and(rules);
@@ -2991,7 +2989,6 @@ public final class Executor {
 
     private List<Document> streamWindowDocs(Database db, Statement.Select sel) {
         String table = ((Expr.Ident) sel.from()).name();
-        ensureTable(db, table);
         Window window = windowFor(db, sel);
         List<Document> out = new ArrayList<>();
         if (window.wanted() == 0) {
@@ -3042,7 +3039,6 @@ public final class Executor {
      */
     private List<Document> streamTopKDocs(Database db, Statement.Select sel) {
         String table = ((Expr.Ident) sel.from()).name();
-        ensureTable(db, table);
         Window window = windowFor(db, sel);
         List<Document> out = new ArrayList<>();
         if (window.wanted() == 0) {
@@ -4061,7 +4057,6 @@ return score;
         }
         List<Document> docs = new ArrayList<>();
         if (from instanceof Expr.Ident table) {
-            ensureTable(db, table.name());
         }
         for (RecordId rid2 : resolveTargets(from)) {
             Document doc = loadDoc(db, rid2);
@@ -4133,11 +4128,10 @@ return score;
         return ns != null && !ns.isBlank() && ds.databaseLink(ns, q.link()) == null;
     }
 
-    /** O banco do namespace citado em {@code banco.tabela}, já com a tabela garantida. */
+    /** O banco do namespace citado em {@code banco.tabela}. */
     private Database localQualifiedDatabase(String ns, Expr.Qualified q) {
         requireInReach(q.link());
         Database targetDb = ds.openDatabase(session, ns, q.link());
-        ensureTable(targetDb, q.table());
         return targetDb;
     }
 
@@ -4489,7 +4483,6 @@ return score;
      */
     private long countSourceRows(Database db, Expr from) {
         if (from instanceof Expr.Ident table) {
-            ensureTable(db, table.name());
             return countRecords(db, table.name());
         }
         if (from instanceof Expr.Qualified q && isLocalQualified(q)) {
@@ -5168,14 +5161,38 @@ return score;
         ds.removeControl(session, db.ns(), db.db(), ControlCommand.Kind.FIELD, table + ":" + field);
     }
 
+    /**
+     * O que o parser lê como coluna mas é uma cláusula sem suporte, e o CHECK de coluna que cita outra coluna (que
+     * seria avaliada como nome de tabela). Na releitura vale o que já está gravado.
+     */
+    private void checkColumnClause(String name, String type, Expr check) {
+        if (ds.isReplaying()) {
+            return;
+        }
+        if ("foreign".equalsIgnoreCase(name) && "key".equalsIgnoreCase(type)) {
+            throw errorStmt(Messages.get("stmt_foreign_key_unsupported"));
+        }
+        if (check != null) {
+            java.util.Set<String> cited = new java.util.TreeSet<>();
+            citedFields(check, cited);
+            cited.removeIf(other -> other.equalsIgnoreCase(name) || "now".equalsIgnoreCase(other)
+                || "current_timestamp".equalsIgnoreCase(other));
+            if (!cited.isEmpty()) {
+                throw errorStmt(Messages.get("stmt_column_check_other_column", name, cited.iterator().next()));
+            }
+        }
+    }
+
     private AxonValue runCreateTable(Statement.CreateTable ct) {
         Database db = db();
         if (ct.ifNotExists() && db.catalog().table(ct.name()) != null) {
             return AxonValue.nul();
         }
         // a coluna id não vira campo, então o tipo dela não é usado
-        ct.columns().stream().filter(col -> !"id".equalsIgnoreCase(col.name()))
-            .forEach(col -> checkColumnType(col.name(), col.type()));
+        ct.columns().stream().filter(col -> !"id".equalsIgnoreCase(col.name())).forEach(col -> {
+            checkColumnClause(col.name(), col.type(), col.checkExpr());
+            checkColumnType(col.name(), col.type());
+        });
         Catalog.TableDef previous = db.catalog().table(ct.name());
         Catalog.TableDef def = new Catalog.TableDef(ct.name(), ct.schemafull(), previous != null && previous.drop());
         if (previous != null) {
@@ -5228,6 +5245,9 @@ return score;
             checkEmbeddingField(db, def, df);
         }
         Catalog.FieldDef previous = def.fields().get(df.name());
+        if (previous != null && previous.notNull() && !ds.isReplaying()) {
+            throw errorStmt(Messages.get("stmt_define_field_not_null", df.name(), df.table()));
+        }
         def.fields().put(df.name(),
             new Catalog.FieldDef(df.name(), df.type(), df.readonly(), df.assertExpr(), df.defaultExpr(),
                 df.references(), df.embeddingName(), df.embeddingFrom()));
@@ -6362,18 +6382,28 @@ return score;
 
     private AxonValue runAlterTable(Statement.AlterTable at) {
         Database db = db();
+        if (!ds.isReplaying() && db.catalog().table(at.name()) == null) {
+            throw errorStmt(Messages.get("stmt_table_undefined", at.name()));
+        }
         Catalog.TableDef def = ensureTable(db, at.name());
         for (Statement.AlterOp op : at.operations()) {
             if (op instanceof Statement.AddColumn ac) {
+                if (!ds.isReplaying() && "constraint".equalsIgnoreCase(ac.name()) && ac.checkExpr() != null) {
+                    throw errorStmt(Messages.get("stmt_add_constraint_unsupported"));
+                }
+                checkColumnClause(ac.name(), ac.type(), ac.checkExpr());
                 checkColumnType(ac.name(), ac.type());
             } else if (op instanceof Statement.ModifyColumn mc) {
+                checkColumnClause(mc.name(), mc.type(), mc.checkExpr());
                 checkColumnType(mc.name(), mc.type());
             }
         }
         // no replay um ALTER gravado pela rc1 no lugar da tabela fala de colunas que já não estão no catálogo
         if (!ds.isReplaying()) {
             checkAlterColumns(def, at);
+            checkAlterData(db, def, at);
         }
+        List<String> dropped = new ArrayList<>();
         for (Statement.AlterOp op : at.operations()) {
             switch (op) {
                 case Statement.AddColumn ac -> {
@@ -6384,6 +6414,7 @@ return score;
                 }
                 case Statement.DropColumn dc -> {
                     def.fields().remove(dc.name());
+                    dropped.add(dc.name());
                     forgetFieldDefinition(db, at.name(), dc.name());
                 }
                 case Statement.ModifyColumn mc -> {
@@ -6393,15 +6424,109 @@ return score;
                         mc.checkExpr() != null || existing == null ? mc.checkExpr() : existing.assertExpr(),
                         mc.defaultExpr() != null || existing == null ? mc.defaultExpr() : existing.defaultExpr(),
                         existing == null ? null : existing.references())
-                        .constrained(mc.notNull() || existing != null && existing.notNull(),
+                        .constrained(!mc.nullable() && (mc.notNull() || existing != null && existing.notNull()),
                             existing != null && existing.primaryKey()));
                     forgetFieldDefinition(db, at.name(), mc.name());
                 }
             }
         }
+        // os valores saem na execução; na releitura os registros já estão como o ALTER os deixou
+        if (!ds.isReplaying() && !dropped.isEmpty()) {
+            removeColumnValues(db, at.name(), dropped);
+        }
         persistTable(db, at.name());
         refreshPrimaryKey(db, at.name());
         return AxonValue.nul();
+    }
+
+    /** Percorre os registros gravados de uma tabela, em ordem de chave. */
+    private void forEachRecord(Database db, String table, java.util.function.Consumer<Document> action) {
+        String prefix = db.ns() + "\u0000" + db.db() + "\u0000" + table + "\u0000";
+        List<String> keys = new ArrayList<>();
+        scanRecordKeys(records(db), prefix, key -> {
+            keys.add(key);
+            return true;
+        });
+        for (String key : keys) {
+            Document doc = loadDoc(db, new RecordId(table, parseKey(key.substring(prefix.length()))));
+            if (doc != null) {
+                action.accept(doc);
+            }
+        }
+    }
+
+    /** Recusa o ALTER que os dados já gravados não comportam, antes de qualquer mudança. */
+    private void checkAlterData(Database db, Catalog.TableDef def, Statement.AlterTable at) {
+        for (Statement.AlterOp op : at.operations()) {
+            if (op instanceof Statement.DropColumn dc) {
+                checkDroppable(db, def, dc.name());
+            } else if (op instanceof Statement.ModifyColumn mc) {
+                Catalog.FieldDef existing = def.fields().get(mc.name());
+                if (existing == null) {
+                    continue;
+                }
+                if (mc.nullable() && existing.primaryKey()) {
+                    throw errorStmt(Messages.get("stmt_primary_key_nullable", mc.name()));
+                }
+                boolean retyped = mc.type() != null && !mc.type().equalsIgnoreCase(existing.type());
+                boolean required = mc.notNull() && !existing.notNull() && !existing.primaryKey();
+                if (!retyped && !required) {
+                    continue;
+                }
+                forEachRecord(db, def.name(), doc -> {
+                    AxonValue value = doc.current().asObject().get(mc.name());
+                    if (value == null || value.isNull() || value.isNone()) {
+                        if (required) {
+                            throw errorStmt(Messages.get("stmt_modify_data_missing", mc.name(), doc.id()));
+                        }
+                    } else if (retyped && !fits(mc.type(), value)) {
+                        throw errorStmt(Messages.get("stmt_modify_data_mismatch", mc.name(), doc.id(), mc.type()));
+                    }
+                });
+            }
+        }
+    }
+
+    /** O valor gravado cabe no tipo como está, sem precisar ser convertido. */
+    private boolean fits(String type, AxonValue value) {
+        AxonValue coerced = coerceType(type, value);
+        if (coerced == null) {
+            return false;
+        }
+        String t = type.toLowerCase(java.util.Locale.ROOT);
+        if (t.startsWith("record") || t.startsWith("vector") || t.startsWith("geometry")) {
+            return true;
+        }
+        return coerced.equals(value) || coerced.isNumber() && value.isNumber() && coerced.compareTo(value) == 0;
+    }
+
+    private void checkDroppable(Database db, Catalog.TableDef def, String column) {
+        for (Catalog.IndexDef index : def.indexes().values()) {
+            if (index.columns().stream().anyMatch(c -> c.equals(column) || c.startsWith(column + "."))) {
+                throw errorStmt(Messages.get("stmt_drop_column_indexed", column, index.name()));
+            }
+        }
+        var partitioning = db.catalog().partitioning(def.name());
+        if (partitioning != null && partitioning.field().equals(column)) {
+            throw errorStmt(Messages.get("stmt_drop_column_indexed", column, "PARTITION BY"));
+        }
+        var ttl = db.catalog().ttl(def.name());
+        if (ttl != null && ttl.field().equals(column)) {
+            throw errorStmt(Messages.get("stmt_drop_column_indexed", column, "TTL"));
+        }
+        if (column.equals(def.shardBy())) {
+            throw errorStmt(Messages.get("stmt_drop_column_indexed", column, "SHARD BY"));
+        }
+    }
+
+    /** Apaga dos registros os valores das colunas removidas. Não é uma escrita do usuário: não dispara eventos. */
+    private void removeColumnValues(Database db, String table, List<String> columns) {
+        forEachRecord(db, table, doc -> {
+            Map<String, AxonValue> current = new LinkedHashMap<>(doc.current().asObject());
+            if (current.keySet().removeAll(columns)) {
+                records(db).put(doc.id().storageKey(db.ns(), db.db()), encode(AxonValue.object(current)));
+            }
+        });
     }
 
     /** Confere o ALTER inteiro antes de mudar o catálogo: ou todas as operações valem, ou nenhuma. */
