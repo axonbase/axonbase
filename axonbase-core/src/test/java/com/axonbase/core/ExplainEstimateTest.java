@@ -99,11 +99,12 @@ class ExplainEstimateTest {
     }
 
     @Test
-    @DisplayName("consulta no tempo estima pela tabela atual, sem ler registro")
-    void timeTravel_countsCurrentKeys() {
+    @DisplayName("consulta no tempo é recusada, sem ler registro")
+    void timeTravel_isRefused() {
         backend.guard(TABLE);
 
-        assertEquals(ROWS, examined("SELECT * FROM t AT (TIMESTAMP => 1)"));
+        org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
+            () -> examined("SELECT * FROM t AT (TIMESTAMP => 1)"));
         assertNothingLoaded();
     }
 

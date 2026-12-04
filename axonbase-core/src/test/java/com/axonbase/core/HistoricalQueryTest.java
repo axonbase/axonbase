@@ -1,0 +1,17 @@
+package com.axonbase.core;
+
+import org.junit.jupiter.api.Test;
+
+class HistoricalQueryTest extends Defect105 {
+
+    @Test
+    void consultaHistoricaSemHistoricoDaErro() {
+        run("CREATE produto:cafe SET preco = 18");
+
+        refused("SELECT * FROM produto AT (TIMESTAMP => '2000-01-01T00:00:00Z')", "histór");
+        refused("SELECT * FROM produto:cafe AT (TIMESTAMP => '2000-01-01T00:00:00Z')", "histór");
+        refused("SELECT * FROM produto BEFORE (STATEMENT => 'abc')", "histór");
+        refused("EXPLAIN SELECT * FROM produto AT (TIMESTAMP => 1)", "histór");
+        refused("RETURN (SELECT * FROM produto AT (TIMESTAMP => 1))", "histór");
+    }
+}

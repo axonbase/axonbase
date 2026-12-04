@@ -42,7 +42,6 @@ import com.axonbase.core.control.AuthCodec;
 import com.axonbase.core.control.ControlCommand;
 import com.axonbase.core.storage.KvBackend;
 import com.axonbase.core.storage.Transaction;
-import com.axonbase.core.storage.VersionedKvBackend;
 import com.axonbase.core.security.AuthCatalog;
 import com.axonbase.parser.ast.Expr;
 import com.axonbase.parser.ast.Query;
@@ -992,6 +991,7 @@ public final class Executor {
             // a notificação não passa pelo filtro nem pela máscara
             throw new com.axonbase.common.AxonError(-32002, Messages.get("data_rule_live_refused"));
         }
+        refuseHistorical(lv.select());
         Database db = db();
         String table = tableName(lv.select().from());
         if (table.isEmpty()) {
@@ -2331,6 +2331,7 @@ public final class Executor {
         // lido e apagado aqui para as subqueries desta consulta rodarem inteiras
         boolean partial = partialRequested;
         partialRequested = false;
+        refuseHistorical(sel);
         checkWindow(sel.start(), "START");
         checkWindow(sel.limit(), "LIMIT");
         if (sel.cond() != null && countsRows(sel.cond())) {
@@ -2341,6 +2342,16 @@ public final class Executor {
         // com junção o WHERE fala de mais de uma tabela: lê todas as partições
         try (var scope = prunePartitions(resolved.from(), resolved.joins().isEmpty() ? resolved.cond() : null)) {
             return runSelectResolved(resolved, partial);
+        }
+    }
+
+    /**
+     * AT e BEFORE pedem o dado de um instante passado, e o armazenamento do servidor não guarda histórico: responder
+     * com o dado atual seria uma resposta errada sem aviso.
+     */
+    private void refuseHistorical(Statement.Select sel) {
+        if (sel.timeTravel() != null) {
+            throw errorStmt(Messages.get("stmt_no_history"));
         }
     }
 
@@ -2527,27 +2538,6 @@ public final class Executor {
                 }
             }
         }
-        long timeTravelTs = -1;
-        if (sel.timeTravel() != null) {
-            AxonValue tv = eval(sel.timeTravel().value());
-            // Subquery SELECT VALUE retorna array com 1 elemento
-            if (tv.isArray() && tv.asArray().size() == 1) {
-                tv = tv.asArray().get(0);
-            }
-            if (tv.isDatetime()) {
-                timeTravelTs = tv.asInstant().toEpochMilli();
-            } else if (tv.isNumber()) {
-                timeTravelTs = tv.asLong();
-            } else if (tv.isString()) {
-                try {
-                    timeTravelTs = java.time.Instant.parse(tv.asString()).toEpochMilli();
-                } catch (Exception e) {
-                    throw errorStmt(Messages.get("stmt_time_travel_invalid", tv.asString()));
-                }
-            } else {
-                throw errorStmt(Messages.get("stmt_tt_type"));
-            }
-        }
         Database db = db();
         HybridSearch hy = hybridSearch(sel);
         List<Document> docs;
@@ -2555,8 +2545,6 @@ public final class Executor {
         if (sel.from() == null) {
             // SELECT VALUE expr() — sem FROM, cria documento virtual vazio
             docs = virtualDocs(AxonValue.object(Map.of()));
-        } else if (timeTravelTs >= 0) {
-            docs = historicalDocs(db, sel, timeTravelTs);
         } else if (hy != null) {
             docs = hybridSourceDocs(db, sel, hy);
         } else {
@@ -4381,6 +4369,7 @@ return score;
      * filas reais que pasan pola etapa de orixe.
      */
     private AxonValue runExplain(Statement.Explain ex) {
+        refuseHistorical(ex.select());
         Database db = db();
         Statement.Select sel = rewriteEmbeddingMatches(ex.select());
         ExplainPlan plan = planExplain(db, sel);
@@ -4527,41 +4516,6 @@ return score;
         }
         return def.indexes().values().stream().filter(Catalog.IndexDef::ready)
             .filter(i -> i.search() && i.columns().contains(field.name())).findFirst().orElse(null);
-    }
-
-    /**
-     * Carrega documentos do ledger histórico no timestamp dado.
-     */
-    private List<Document> historicalDocs(Database db, Statement.Select sel, long timestamp) {
-        String table = tableName(sel.from());
-        if (table == null) {
-            throw errorStmt(Messages.get("stmt_no_table"));
-        }
-        KvBackend bk = records(db);
-        if (bk instanceof com.axonbase.core.partition.PartitionedKv view && db.catalog().partitioning(table) == null) {
-            bk = view.base(); // a vista só importa para tabela particionada; o histórico precisa do armazenamento
-        }
-        if (!(bk instanceof VersionedKvBackend vbk)) {
-            throw errorStmt(Messages.get("stmt_no_wal"));
-        }
-        String prefix = db.ns() + "\u0000" + db.db() + "\u0000" + table + "\u0000";
-        List<String> keys = bk.keysWithPrefix(prefix);
-        List<Document> docs = new ArrayList<>();
-        for (String key : keys) {
-            // Primeiro tenta o ledger histórico
-            Optional<byte[]> raw = vbk.snapshotAt(key, timestamp);
-            if (raw.isEmpty()) {
-                // Sem entrada no ledger: tenta o valor atual (registro nunca modificado)
-                raw = bk.get(key);
-            }
-            if (raw.isEmpty()) continue;
-            AxonValue record = decode(raw.get());
-            if (!record.isObject()) continue;
-            String keyPart = key.substring(prefix.length());
-            RecordId rid = new RecordId(table, parseKey(keyPart));
-            docs.add(new Document(rid, record));
-        }
-        return docs;
     }
 
     private List<Document> fullScanDocs(Database db, Statement.Select sel) {
