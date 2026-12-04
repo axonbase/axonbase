@@ -54,4 +54,8 @@ Regra geral para as decisões de comportamento: **nada pode ser aceito e ignorad
 
 28. **Segurança.** Caminho cujo primeiro campo falta (ou é nulo) lia o campo de mesmo nome do próprio registro: com a Data Rule `dono.equipe = 'a'`, um registro sem `dono` e com `equipe = 'a'` era liberado. Valia também para `PERMISSIONS` e `WHERE`.
 
-    **Resolvido.** O caminho dá nulo. Só o nome da tabela do próprio registro continua valendo como qualificador (`tabela.campo`). Consultas ou políticas que dependiam do comportamento antigo passam a não selecionar o registro; as com negação (`dono.bloqueado != true`) continuam aceitando o nulo.
+    **Resolvido.** O caminho dá nulo. Só o nome da tabela do próprio registro continua valendo como qualificador (`tabela.campo`), e o apelido de `FROM`, `JOIN`, `UPDATE` e `DELETE` passa a ser resolvido na leitura do comando. Com apelido, `apelido.campo` é sempre o campo da tabela, mesmo que exista um campo com o nome do apelido. Consultas ou políticas que dependiam do comportamento antigo passam a não selecionar o registro; as com negação (`dono.bloqueado != true`) continuam aceitando o nulo.
+
+29. A base em arquivo (`FileBackend`) gravava valor vazio como `"chave":` (aresta sem propriedades, entradas de índice) e valores binários crus, e depois não reabria.
+
+    **Resolvido.** O que não é JSON vai em base64 dentro de um texto marcado. Um arquivo da 1.0.3 com valor vazio ou com o marcador de um byte abre sem perda. Outro conteúdo binário gravado cru pela 1.0.3 (índices full-text, columnar, geoespacial e vetorial) já tinha bytes perdidos na gravação: a abertura continua recusada, agora com mensagem própria. Arquivo ilegível por erro de leitura deixa de ser tratado como base vazia. A 1.0.3 não lê os valores em base64.
