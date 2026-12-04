@@ -145,12 +145,12 @@ class ReadOnlyRestrictionsTest {
     }
 
     @Test
-    void quemEscreveContinuaComOComportamentoAnterior() {
+    void leituraDeQuemEscreveTambemNaoCriaTabela() {
         Datastore ds = ds();
 
         ds.execute("SELECT * FROM legado", token("DATABASE", "editor"), null);
 
-        assertTrue(tables(ds).contains("legado"));
+        assertFalse(tables(ds).contains("legado"));
     }
 
     // ------------------------------------------------------------- ligação entre bancos de dados

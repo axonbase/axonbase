@@ -63,6 +63,7 @@ public final class Functions {
         if (!args.isEmpty() && KEEPS_ABSENT.contains(name) && (args.get(0).isNull() || args.get(0).isNone())) {
             return args.get(0);
         }
+        checkArguments(name, args);
         return switch (name) {
             // o registro mora num dos slots dados: filtro das consultas e da cópia durante uma movimentação
             case "shard::owned" -> AxonValue.bool(com.axonbase.core.shard.SlotFilter.owns(
@@ -141,16 +142,17 @@ public final class Functions {
             case "array::at" -> at(items(arg(args, 0)), (int) lng(arg(args, 1)));
             case "array::concat" -> AxonValue.array(concat(items(arg(args, 0)), items(arg(args, 1))));
             case "array::complement" -> AxonValue.array(items(arg(args, 0)).stream()
-                .filter(v -> !items(arg(args, 1)).contains(v)).toList());
+                .filter(v -> !holds(items(arg(args, 1)), v)).toList());
             case "array::difference" -> AxonValue.array(difference(items(arg(args, 0)), items(arg(args, 1))));
-            case "array::distinct" -> AxonValue.array(items(arg(args, 0)).stream().distinct().toList());
-            case "array::find_index" -> AxonValue.num(items(arg(args, 0)).indexOf(arg(args, 1)));
+            case "array::distinct" -> AxonValue.array(distinct(items(arg(args, 0))));
+            case "array::find_index" -> AxonValue.num(items(arg(args, 0)).stream().map(AxonValue::linksAsText)
+                .toList().indexOf(arg(args, 1).linksAsText()));
             case "array::first" -> at(items(arg(args, 0)), 0);
             case "array::last" -> at(items(arg(args, 0)), items(arg(args, 0)).size() - 1);
             case "array::flatten" -> AxonValue.array(flatten(items(arg(args, 0))));
             case "array::insert" -> insert(items(arg(args, 0)), arg(args, 1), args);
-            case "array::intersect" -> AxonValue.array(items(arg(args, 0)).stream()
-                .filter(items(arg(args, 1))::contains).distinct().toList());
+            case "array::intersect" -> AxonValue.array(distinct(items(arg(args, 0)).stream()
+                .filter(v -> holds(items(arg(args, 1)), v)).toList()));
             case "array::join" -> AxonValue.str(joinWithSeparator(args));
             case "array::len", "array::length" -> AxonValue.num(items(arg(args, 0)).size());
             case "array::max" -> items(arg(args, 0)).stream().max(Comparator.naturalOrder()).orElse(AxonValue.nul());
@@ -163,8 +165,7 @@ public final class Functions {
             case "array::sort" -> AxonValue.array(sorted(items(arg(args, 0)), false));
             case "array::sort::asc" -> AxonValue.array(sorted(items(arg(args, 0)), false));
             case "array::sort::desc" -> AxonValue.array(sorted(items(arg(args, 0)), true));
-            case "array::union" -> AxonValue.array(concat(items(arg(args, 0)), items(arg(args, 1)))
-                .stream().distinct().toList());
+            case "array::union" -> AxonValue.array(distinct(concat(items(arg(args, 0)), items(arg(args, 1)))));
 
             // ----------------------------------------------------------
             // object
@@ -289,6 +290,100 @@ public final class Functions {
 
             default -> null;
         };
+    }
+
+    // ------------------------------------------------------------------
+    // Validação de argumentos
+    // ------------------------------------------------------------------
+
+    private static final int MANY = Integer.MAX_VALUE;
+
+    /** Mínimo e máximo de argumentos. As funções fora da tabela conferem os próprios argumentos. */
+    private static final Map<String, int[]> ARITY = arity();
+
+    private static Map<String, int[]> arity() {
+        Map<String, int[]> table = new java.util.HashMap<>();
+        register(table, 0, 0, "time::now", "now", "rand", "rand::bool", "rand::float", "rand::uuid");
+        register(table, 0, 1, "count", "rand::string", "time::unix", "time::millis");
+        register(table, 0, 2, "rand::int", "time::year", "time::month", "time::day", "time::hour", "time::minute",
+            "time::second", "time::wday", "time::yday", "time::clock");
+        register(table, 1, 1, "string::len", "string::length", "string::lowercase", "string::uppercase",
+            "string::reverse", "string::trim", "string::words", "string::slug", "string::capitalize",
+            "math::abs", "math::ceil", "math::floor", "math::round", "math::sqrt", "math::ln", "math::log10",
+            "math::log2", "math::exp", "math::sign", "array::all", "array::any", "array::distinct", "array::first",
+            "array::last", "array::flatten", "array::len", "array::length", "array::max", "array::min",
+            "array::pop", "array::reverse", "array::shuffle", "array::sort", "array::sort::asc",
+            "array::sort::desc", "object::keys", "object::values", "object::len", "object::length",
+            "object::entries", "object::from_entries", "type::bool", "type::int", "type::float", "type::number",
+            "type::decimal", "type::string", "type::datetime", "type::table", "type::array", "type::is::array",
+            "type::is::bool", "type::is::datetime", "type::is::none", "type::is::null", "type::is::number",
+            "type::is::object", "type::is::record", "type::is::string", "time::from::unix", "time::from::millis",
+            "crypto::md5", "crypto::sha1", "crypto::sha256", "crypto::sha512", "encoding::base64::encode",
+            "encoding::base64::decode");
+        register(table, 2, 2, "string::contains", "string::ends_with", "string::starts_with", "string::repeat",
+            "string::split", "string::matches", "math::fixed", "math::pow", "math::log", "array::add",
+            "array::append", "array::push", "array::prepend", "array::at", "array::concat", "array::complement",
+            "array::difference", "array::find_index", "array::intersect", "array::remove", "array::union",
+            "type::record", "value::default");
+        register(table, 2, 3, "string::slice", "string::pad_start", "string::pad_end", "array::insert",
+            "array::slice", "time::floor");
+        register(table, 3, 3, "string::replace", "math::clamp");
+        register(table, 1, MANY, "string::join", "array::join", "math::min", "math::max", "math::sum",
+            "math::mean", "math::median", "math::product", "sum", "avg", "min", "max");
+        return Map.copyOf(table);
+    }
+
+    private static void register(Map<String, int[]> table, int min, int max, String... names) {
+        for (String name : names) {
+            table.put(name, new int[] {min, max});
+        }
+    }
+
+    /** As funções cujos argumentos, todos, são números. */
+    private static final java.util.Set<String> NUMERIC = java.util.Set.of(
+        "math::abs", "math::ceil", "math::floor", "math::round", "math::fixed", "math::sqrt", "math::pow",
+        "math::ln", "math::log", "math::log10", "math::log2", "math::exp", "math::sign", "math::clamp", "rand::int",
+        "rand::string");
+
+    /** Nulo e ausente continuam passando: um campo que falta num registro não derruba a consulta. */
+    private static void checkArguments(String name, List<AxonValue> args) {
+        int[] range = ARITY.get(name);
+        if (range == null) {
+            return;
+        }
+        if (args.size() < range[0] || args.size() > range[1]) {
+            String expected = range[0] == range[1] ? String.valueOf(range[0])
+                : range[1] == MANY ? range[0] + "+" : range[0] + "-" + range[1];
+            throw AxonError.internal(Messages.get("fn_arity", name, expected, args.size()));
+        }
+        if (NUMERIC.contains(name)) {
+            args.forEach(value -> requireNumber(name, value));
+        }
+        // agregado sobre um valor solto, como em WHERE sum(preco) > 1, não é uma lista a reduzir
+        if (args.size() == 1 && ("sum".equals(name) || "avg".equals(name) || "min".equals(name)
+            || "max".equals(name))) {
+            AxonValue value = args.get(0);
+            if (!value.isArray() && !value.isSet() && !value.isNull() && !value.isNone()) {
+                throw AxonError.internal(Messages.get("stmt_aggregate_in_where"));
+            }
+        }
+    }
+
+    private static void requireNumber(String function, AxonValue value) {
+        if (value.isNumber() || value.isNull() || value.isNone()) {
+            return;
+        }
+        if (value.isString()) {
+            try {
+                new BigDecimal(value.asString().trim());
+                return;
+            } catch (NumberFormatException e) {
+                // cai no erro abaixo
+            }
+        }
+        String shown = String.valueOf(value);
+        throw AxonError.internal(Messages.get("fn_argument_type", function, "number",
+            shown.length() > 60 ? shown.substring(0, 57) + "..." : shown));
     }
 
     // ------------------------------------------------------------------
@@ -546,9 +641,21 @@ public final class Functions {
 
     private static List<AxonValue> difference(List<AxonValue> a, List<AxonValue> b) {
         List<AxonValue> out = new ArrayList<>();
-        a.stream().filter(v -> !b.contains(v)).forEach(out::add);
-        b.stream().filter(v -> !a.contains(v)).forEach(out::add);
+        a.stream().filter(v -> !holds(b, v)).forEach(out::add);
+        b.stream().filter(v -> !holds(a, v)).forEach(out::add);
         return out;
+    }
+
+    /** Pertença em que a ligação e o texto dela são o mesmo item. */
+    private static boolean holds(List<AxonValue> list, AxonValue value) {
+        AxonValue wanted = value.linksAsText();
+        return list.stream().anyMatch(item -> item.linksAsText().equals(wanted));
+    }
+
+    /** Sem repetidos, ficando a primeira ocorrência de cada item. */
+    private static List<AxonValue> distinct(List<AxonValue> list) {
+        java.util.Set<AxonValue> seen = new java.util.HashSet<>();
+        return list.stream().filter(item -> seen.add(item.linksAsText())).toList();
     }
 
     private static List<AxonValue> flatten(List<AxonValue> list) {

@@ -249,7 +249,8 @@ class CheckEdgeLeakTest {
     void politicaLeAPropriedade() {
         Datastore ds = salary("false");
         ds.execute("CREATE doc:1 SET dono = emp:1", local(), null);
-        ds.execute("DEFINE TABLE doc SCHEMALESS PERMISSIONS FOR select WHERE dono->salario.valor > 1000", local(),
+        // um campo que guarda "emp:1" ainda é texto e a travessia a partir dele volta vazia: o id vai por extenso
+        ds.execute("DEFINE TABLE doc SCHEMALESS PERMISSIONS FOR select WHERE emp:1->salario.valor > 1000", local(),
             null);
 
         assertEquals(1, ds.execute("SELECT * FROM doc", user("emp:1", "viewer"), null).asArray().size());

@@ -52,6 +52,29 @@ public final class AxonJson {
         return write(value).getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
 
+    /**
+     * O formato de disco de um registro. É o de {@link #encode(AxonValue)}, exceto que as ligações dos campos saem
+     * marcadas com {@code $record} e voltam como ligações. O {@code id} do próprio registro continua texto.
+     */
+    public static byte[] encodeStored(AxonValue value) {
+        StringBuilder sb = new StringBuilder();
+        if (value.type() == AxonValue.AxonType.OBJECT) {
+            sb.append('{');
+            String separator = "";
+            for (Map.Entry<String, AxonValue> e : value.asObject().entrySet()) {
+                sb.append(separator);
+                writeString(sb, e.getKey());
+                sb.append(':');
+                writeTo(sb, e.getValue(), !"id".equals(e.getKey()));
+                separator = ",";
+            }
+            sb.append('}');
+        } else {
+            writeTo(sb, value, true);
+        }
+        return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     /** Deserializa bytes UTF-8 a {@link AxonValue}. */
     public static AxonValue decode(byte[] data) {
         return parseDocument(new String(data, java.nio.charset.StandardCharsets.UTF_8));
@@ -112,6 +135,10 @@ public final class AxonJson {
     }
 
     private static void writeTo(StringBuilder sb, AxonValue v) {
+        writeTo(sb, v, false);
+    }
+
+    private static void writeTo(StringBuilder sb, AxonValue v, boolean links) {
         switch (v.type()) {
             case NONE, NULL -> sb.append("null");
             case BOOL -> sb.append(v.asBool() ? "true" : "false");
@@ -120,11 +147,17 @@ public final class AxonJson {
             case DATETIME -> writeTaggedString(sb, "$datetime", v.asInstant().toString());
             case UUID -> writeTaggedString(sb, "$uuid", v.asUuidValue().toString());
             case DURATION -> writeTaggedString(sb, "$duration", durationToString(v.asDuration().millis()));
-            case ARRAY, SET -> writeArray(sb, v);
-            case OBJECT -> writeObject(sb, v);
+            case ARRAY, SET -> writeArray(sb, v, links);
+            case OBJECT -> writeObject(sb, v, links);
             case BYTES -> writeBytes(sb, (byte[]) v.raw());
             case TABLE -> writeTaggedString(sb, "$table", v.asTable());
-            case RECORD_ID -> writeString(sb, v.asRecordId().toString());
+            case RECORD_ID -> {
+                if (links) {
+                    writeLink(sb, v.asRecordId());
+                } else {
+                    writeString(sb, v.asRecordId().toString());
+                }
+            }
         }
     }
 
@@ -137,19 +170,58 @@ public final class AxonJson {
         }
     }
 
-    private static void writeArray(StringBuilder sb, AxonValue v) {
+    /**
+     * {@code {"$record":"tabela:chave"}} para chave de texto que não parece número, forma que as versões anteriores
+     * leem; nos demais casos {@code {"$record":["tabela",chave]}}, com o tipo da chave.
+     */
+    private static void writeLink(StringBuilder sb, AxonValue.RecordId id) {
+        Object key = id.key();
+        String text = key instanceof String s ? s
+            : key instanceof AxonValue k && k.isString() ? k.asString() : null;
+        sb.append('{');
+        writeString(sb, "$record");
+        sb.append(':');
+        if (text != null && !text.isEmpty() && id.table().indexOf(':') < 0 && !AxonValue.isNumericTextKey(text)) {
+            writeString(sb, id.table() + ":" + text);
+        } else {
+            sb.append('[');
+            writeString(sb, id.table());
+            sb.append(',');
+            writeTo(sb, keyValue(key), true);
+            sb.append(']');
+        }
+        sb.append('}');
+    }
+
+    private static AxonValue keyValue(Object key) {
+        if (key instanceof AxonValue value) {
+            return value;
+        }
+        if (key instanceof BigDecimal decimal) {
+            return AxonValue.num(decimal);
+        }
+        if (key instanceof Double || key instanceof Float) {
+            return AxonValue.num(((Number) key).doubleValue());
+        }
+        if (key instanceof Number number) {
+            return AxonValue.num(number.longValue());
+        }
+        return AxonValue.str(String.valueOf(key));
+    }
+
+    private static void writeArray(StringBuilder sb, AxonValue v, boolean links) {
         sb.append('[');
-        List<AxonValue> arr = v.asArray();
+        List<AxonValue> arr = v.type() == AxonValue.AxonType.SET ? v.asSet() : v.asArray();
         for (int i = 0; i < arr.size(); i++) {
             if (i > 0) {
                 sb.append(',');
             }
-            writeTo(sb, arr.get(i));
+            writeTo(sb, arr.get(i), links);
         }
         sb.append(']');
     }
 
-    private static void writeObject(StringBuilder sb, AxonValue v) {
+    private static void writeObject(StringBuilder sb, AxonValue v, boolean links) {
         sb.append('{');
         Map<String, AxonValue> obj = v.asObject();
         boolean first = true;
@@ -160,7 +232,7 @@ public final class AxonJson {
             first = false;
             writeString(sb, e.getKey());
             sb.append(':');
-            writeTo(sb, e.getValue());
+            writeTo(sb, e.getValue(), links);
         }
         sb.append('}');
     }
@@ -339,6 +411,13 @@ public final class AxonJson {
             }
             if (map.get("$table") != null && map.get("$table").isString()) {
                 return AxonValue.table(map.get("$table").asString());
+            }
+            if (map.get("$record") != null && map.get("$record").isArray()) {
+                List<AxonValue> parts = map.get("$record").asArray();
+                if (parts.size() == 2 && parts.get(0).isString() && !parts.get(0).asString().isBlank()
+                    && !parts.get(1).isNull()) {
+                    return AxonValue.record(parts.get(0).asString(), parts.get(1));
+                }
             }
             if (map.get("$record") != null && map.get("$record").isString()) {
                 String raw = map.get("$record").asString();

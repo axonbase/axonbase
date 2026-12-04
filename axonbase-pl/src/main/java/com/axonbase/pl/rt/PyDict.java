@@ -7,7 +7,7 @@ public final class PyDict {
     public final LinkedHashMap<Object, Object> m;
 
     public PyDict() {
-        m = new LinkedHashMap<>();
+        m = new Links.KeyMap();
     }
 
     /** Insere validando que a chave e hashable. */

@@ -155,17 +155,7 @@ public final class AxonQlText {
      */
     public static String value(AxonValue v) {
         StringBuilder sb = new StringBuilder();
-        append(sb, v, true);
-        return sb.toString();
-    }
-
-    /**
-     * Como {@link #value(AxonValue)}, mas a referência a registro sai como o texto que o armazenamento guarda. É o
-     * formato do dump lógico.
-     */
-    public static String storedValue(AxonValue v) {
-        StringBuilder sb = new StringBuilder();
-        append(sb, v, false);
+        append(sb, v);
         return sb.toString();
     }
 
@@ -188,7 +178,7 @@ public final class AxonQlText {
         return number.toString();
     }
 
-    private static void append(StringBuilder sb, AxonValue v, boolean liveRecords) {
+    private static void append(StringBuilder sb, AxonValue v) {
         switch (v.type()) {
             case NONE -> sb.append("NONE");
             case NULL -> sb.append("null");
@@ -201,13 +191,13 @@ public final class AxonQlText {
             case UUID -> sb.append("u\"").append(v.asUuidValue()).append('"');
             case BYTES -> sb.append("b\"").append(HexFormat.of().formatHex((byte[]) v.raw())).append('"');
             case DURATION -> sb.append(v.asDuration().millis()).append("ms");
-            case ARRAY -> sequence(sb, '[', v.asArray(), ']', liveRecords);
+            case ARRAY -> sequence(sb, '[', v.asArray(), ']');
             // "{}" seria um objeto vazio
             case SET -> {
                 if (v.asSet().isEmpty()) {
                     sb.append("[]");
                 } else {
-                    sequence(sb, '{', v.asSet(), '}', liveRecords);
+                    sequence(sb, '{', v.asSet(), '}');
                 }
             }
             case OBJECT -> {
@@ -215,16 +205,14 @@ public final class AxonQlText {
                 String separator = "";
                 for (Map.Entry<String, AxonValue> entry : v.asObject().entrySet()) {
                     sb.append(separator).append(string(entry.getKey())).append(": ");
-                    append(sb, entry.getValue(), liveRecords);
+                    append(sb, entry.getValue());
                     separator = ", ";
                 }
                 sb.append('}');
             }
             case TABLE -> sb.append("type::table(").append(string(v.asTable())).append(')');
             // sem aspas, uma chave com espaço ou hífen seria lida como outra expressão
-            case RECORD_ID -> sb.append(liveRecords
-                ? recordId(v.asRecordId().table(), v.asRecordId().key())
-                : AxonJson.write(v));
+            case RECORD_ID -> sb.append(recordId(v.asRecordId().table(), v.asRecordId().key()));
         }
     }
 
@@ -242,13 +230,12 @@ public final class AxonQlText {
         sb.append(numberKey(v));
     }
 
-    private static void sequence(StringBuilder sb, char open, List<AxonValue> items, char close,
-                                 boolean liveRecords) {
+    private static void sequence(StringBuilder sb, char open, List<AxonValue> items, char close) {
         sb.append(open);
         String separator = "";
         for (AxonValue item : items) {
             sb.append(separator);
-            append(sb, item, liveRecords);
+            append(sb, item);
             separator = ", ";
         }
         sb.append(close);

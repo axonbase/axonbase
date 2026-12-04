@@ -352,7 +352,8 @@ public sealed interface Statement {
     record DropColumn(String name) implements AlterOp {
     }
 
-    record ModifyColumn(String name, String type, boolean notNull,
+    /** {@code nullable} é o {@code NULL} escrito, que retira o {@code NOT NULL}. */
+    record ModifyColumn(String name, String type, boolean notNull, boolean nullable,
                         Expr defaultExpr, Expr checkExpr) implements AlterOp {
     }
 

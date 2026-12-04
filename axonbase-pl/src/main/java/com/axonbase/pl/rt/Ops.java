@@ -132,6 +132,10 @@ public final class Ops {
         if (a instanceof Long x && b instanceof Long y) {
             return Arith.longOp(op, x, y);
         }
+        if (op == ADD || op == MUL) {
+            a = Links.text(a);
+            b = Links.text(b);
+        }
         return Arith.binarySlow(f, op, a, b);
     }
 
@@ -145,6 +149,10 @@ public final class Ops {
 
     /** Operador aumentado (+=): listas e sets mudam no lugar. */
     public static Object inplace(Frame f, int op, Object a, Object b) {
+        if (op == ADD || op == MUL) {
+            a = Links.text(a);
+            b = Links.text(b);
+        }
         return Arith.inplace(f, op, a, b);
     }
 
@@ -203,6 +211,8 @@ public final class Ops {
 
     /** Ordena a e b: -1, 0, 1, ou 2 se nao ordenavel (NaN). */
     static int cmp3(Object a, Object b, int op) {
+        a = Links.text(a);
+        b = Links.text(b);
         if (isNum(a) && isNum(b)) {
             return numCmp(a, b);
         }
@@ -283,6 +293,12 @@ public final class Ops {
     }
 
     public static boolean eq(Object a, Object b) {
+        if (a instanceof AxonValue.RecordId r && b instanceof String s) {
+            return r.toString().equals(s);
+        }
+        if (a instanceof String s && b instanceof AxonValue.RecordId r) {
+            return r.toString().equals(s);
+        }
         if (a instanceof String x) {
             return b instanceof String y && x.equals(y);
         }
@@ -362,6 +378,10 @@ public final class Ops {
     }
 
     public static boolean contains(Frame f, Object container, Object item) {
+        container = Links.text(container);
+        if (container instanceof String) {
+            item = Links.text(item);
+        }
         if (container instanceof PyList l) {
             for (Object o : l.a) {
                 if (o == item || eq(o, item)) {
@@ -483,6 +503,7 @@ public final class Ops {
     }
 
     public static Object getitem(Frame f, Object o, Object k) {
+        o = Links.text(o);
         if (o instanceof PyList l) {
             if (k instanceof Long i) {
                 long j = i < 0 ? i + l.a.size() : i;
@@ -624,6 +645,7 @@ public final class Ops {
     }
 
     public static long len(Object o) {
+        o = Links.text(o);
         if (o instanceof String s) {
             return s.length();
         }
@@ -650,7 +672,8 @@ public final class Ops {
 
     // ------------------------------------------------------------------ iteracao
 
-    public static Iterator<Object> iter(Frame f, Object o) {
+    public static Iterator<Object> iter(Frame f, Object source) {
+        Object o = Links.text(source);
         if (o instanceof PyList l) {
             return new Iterator<>() {
                 int i;

@@ -660,7 +660,30 @@ public final class Executor {
         }
     }
 
+    /** DIFF, campos e expressões no RETURN eram ignorados; BEFORE não existe para o que está sendo criado. */
+    private void checkReturn(Statement s) {
+        Statement.ReturnSpec ret = switch (s) {
+            case Statement.Create c -> c.ret();
+            case Statement.Insert i -> i.ret();
+            case Statement.Relate r -> r.ret();
+            case Statement.Update u -> u.ret();
+            case Statement.Delete d -> d.ret();
+            default -> null;
+        };
+        if (ret == null || ds.isReplaying()) {
+            return;
+        }
+        boolean creates = s instanceof Statement.Create || s instanceof Statement.Insert || s instanceof Statement.Relate;
+        if (ret.kind() == ReturnKind.DIFF || ret.kind() == ReturnKind.EXPR || creates && ret.kind() == ReturnKind.BEFORE) {
+            throw errorStmt(Messages.get("stmt_return_unsupported",
+                ret.kind() == ReturnKind.EXPR ? com.axonbase.parser.Render.expr(ret.expr()) : ret.kind().name(),
+                s instanceof Statement.Update u ? u.mode().name()
+                    : s.getClass().getSimpleName().toUpperCase(java.util.Locale.ROOT)));
+        }
+    }
+
     private AxonValue runStatement(Statement s) {
+        checkReturn(s);
         if (!batchable(s)) {
             return runStatementUnbatched(s);
         }
@@ -974,7 +997,6 @@ public final class Executor {
         if (table.isEmpty()) {
             throw errorStmt(Messages.get("stmt_live_table_required"));
         }
-        ensureTable(db, table);
         // FROM t:chave acompanha só aquele registro; a chave é resolvida agora, com as variáveis de quem assina
         String watched = lv.select().from() instanceof Expr.RecordId target
             && (target.key() instanceof Expr.Literal || target.key() instanceof Expr.Ident
@@ -1519,6 +1541,9 @@ public final class Executor {
         AxonValue data = eval(i.data());
         List<AxonValue> records = new ArrayList<>();
         List<AxonValue> rows = data.isArray() ? data.asArray() : List.of(data);
+        if (!ds.isReplaying() && !rows.stream().allMatch(AxonValue::isObject)) {
+            throw errorStmt(Messages.get("stmt_insert_rows"));
+        }
         for (AxonValue row : rows) {
             if (row.isObject()) {
                 AxonValue record = createRecord(db, i.table(), row, null, onExisting(i.ignore()));
@@ -1537,7 +1562,9 @@ public final class Executor {
      */
     private void upsertCreate(Database db, Statement.Update u, String table, AxonValue explicitKey,
                               List<AxonValue> results) {
-        AxonValue data = evalData(u.data(), table);
+        AxonValue data = u.data() instanceof Data.SetClause sc
+            ? newRecordData(sc, table, explicitKey)
+            : evalData(u.data(), table);
         AxonValue given = data.isObject() ? data.asObject().get("id") : null;
         AxonValue key = explicitKey != null || given == null ? explicitKey : resolveKey(unwrapId(given));
         if (key != null) {
@@ -1554,6 +1581,17 @@ public final class Executor {
         // com algo a conferir, um registro criado por outro neste intervalo também não é substituído
         boolean guarded = u.cond() != null || restrictsWrite(db, table, "update");
         results.add(createRecord(db, table, data, explicitKey, guarded ? Existing.REFUSE : Existing.REPLACE));
+    }
+
+    /** O SET de um UPSERT que cria: um nome de campo lê o registro em construção, como no UPDATE, e não uma tabela. */
+    private AxonValue newRecordData(Data.SetClause sc, String table, AxonValue explicitKey) {
+        RecordId rid = new RecordId(table, explicitKey == null ? AxonValue.str("") : explicitKey);
+        Map<String, AxonValue> record = new LinkedHashMap<>();
+        for (Assignment a : sc.assignments()) {
+            Document doc = new Document(rid, AxonValue.object(new LinkedHashMap<>(record)));
+            write(record, assignmentPath(a.path(), table, record), evalOnDocument(a.value(), doc));
+        }
+        return AxonValue.object(record);
     }
 
     /** O usuário tem Data Rule ou a tabela tem PERMISSIONS para a ação. */
@@ -1863,6 +1901,9 @@ public final class Executor {
                 : v.isString() ? tryDouble(v.asString()) : null;
             case "string" -> v.isString() ? v : AxonValue.str(Functions.text(v));
             case "bool" -> v.isBool() ? v : null;
+            case "decimal" -> v.isNumber() ? v : v.isString() ? tryDecimal(v.asString()) : null;
+            // o texto fica como veio: só se confere que ele é um UUID
+            case "uuid" -> v.isUuid() || v.isString() && UUID_TEXT.matcher(v.asString()).matches() ? v : null;
             case "datetime" -> v.isDatetime() ? v
                 : v.isString() ? tryInstant(v.asString()) : null;
             case "array" -> v.isArray() ? v : null;
@@ -1874,6 +1915,39 @@ public final class Executor {
                     && v.asArray().stream().allMatch(AxonValue::isNumber) ? v : null)
                 : v;
         };
+    }
+
+    private static final java.util.regex.Pattern UUID_TEXT = java.util.regex.Pattern.compile(
+        "\\p{XDigit}{8}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{12}");
+
+    private AxonValue tryDecimal(String s) {
+        try {
+            return AxonValue.num(new java.math.BigDecimal(s.trim()));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static final java.util.Set<String> COLUMN_TYPES = java.util.Set.of(
+        "any", "string", "int", "float", "number", "decimal", "bool", "datetime", "uuid", "duration", "bytes",
+        "array", "set", "object", "record", "geometry", "vector");
+
+    /** Os únicos tipos com parâmetro: {@code record<tabela>}, {@code geometry<forma>} e {@code vector<N>}. */
+    private static final java.util.regex.Pattern PARAMETERIZED_TYPE = java.util.regex.Pattern.compile(
+        "(record|geometry)<[^<>]+>|vector<[1-9][0-9]*>");
+
+    /**
+     * Recusa o tipo que o motor não conhece antes de mudar o catálogo. Na releitura vale o que já está gravado:
+     * versões anteriores aceitavam qualquer nome.
+     */
+    private void checkColumnType(String column, String type) {
+        if (type == null || ds.isReplaying()) {
+            return;
+        }
+        String t = type.toLowerCase(java.util.Locale.ROOT);
+        if (!COLUMN_TYPES.contains(t) && !PARAMETERIZED_TYPE.matcher(t).matches()) {
+            throw errorStmt(Messages.get("stmt_field_type_unknown", type, column));
+        }
     }
 
     private boolean isGeometry(AxonValue value) {
@@ -1963,6 +2037,17 @@ public final class Executor {
         try (var scope = prunePartitions(u.target(), u.cond())) {
             targets = resolveMutationTargets(db, u.target(), u.cond());
         }
+        if (u.only() && targets.size() > 1) {
+            // conferido antes de gravar: ou o comando vale para um registro só, ou não muda nada
+            long reached = targets.stream().filter(rid -> {
+                Document doc = loadDoc(db, rid);
+                return doc != null && (u.cond() == null || truthy(evalOnDocument(u.cond(), doc)))
+                    && dataRuleFilter(doc) && allowed(doc, rid.table(), "update");
+            }).count();
+            if (reached > 1) {
+                throw errorStmt(Messages.get("stmt_only_many", reached));
+            }
+        }
         List<AxonValue> results = new ArrayList<>();
         for (RecordId rid : targets) {
             Document doc = loadDoc(db, rid);
@@ -2026,7 +2111,13 @@ public final class Executor {
             }
         }
         results.replaceAll(this::visible);
-        return retNone ? AxonValue.none() : AxonValue.array(results);
+        if (retNone) {
+            return AxonValue.none();
+        }
+        if (u.only()) {
+            return results.isEmpty() ? AxonValue.nul() : results.get(0);
+        }
+        return AxonValue.array(results);
     }
 
     private AxonValue runDelete(Statement.Delete d) {
@@ -2240,11 +2331,56 @@ public final class Executor {
         // lido e apagado aqui para as subqueries desta consulta rodarem inteiras
         boolean partial = partialRequested;
         partialRequested = false;
-        Statement.Select resolved = rewriteEmbeddingMatches(sel);
+        checkWindow(sel.start(), "START");
+        checkWindow(sel.limit(), "LIMIT");
+        if (sel.cond() != null && countsRows(sel.cond())) {
+            throw errorStmt(Messages.get("stmt_aggregate_in_where"));
+        }
+        Statement.Select resolved = rewriteEmbeddingMatches(sel.from() instanceof Expr.Call call
+            ? fromRecordCall(sel, call) : sel);
         // com junção o WHERE fala de mais de uma tabela: lê todas as partições
         try (var scope = prunePartitions(resolved.from(), resolved.joins().isEmpty() ? resolved.cond() : null)) {
             return runSelectResolved(resolved, partial);
         }
+    }
+
+    private void checkWindow(Expr bound, String clause) {
+        if (bound == null) {
+            return;
+        }
+        AxonValue value = eval(bound);
+        if (!value.isNumber() || value.asDouble() < 0) {
+            throw errorStmt(Messages.get("stmt_window_invalid", clause, value));
+        }
+    }
+
+    /** {@code count()} sem argumento só existe como agregado: no WHERE não há grupo para contar. */
+    private static boolean countsRows(Expr e) {
+        return switch (e) {
+            case Expr.Call c -> "count".equalsIgnoreCase(c.name())
+                && (c.args().isEmpty() || c.args().get(0) instanceof Expr.Ident id && "*".equals(id.name()))
+                || c.args().stream().anyMatch(Executor::countsRows);
+            case Expr.Binary b -> countsRows(b.left()) || countsRows(b.right());
+            case Expr.Unary u -> countsRows(u.operand());
+            case Expr.Cast c -> countsRows(c.operand());
+            default -> false;
+        };
+    }
+
+    /** {@code FROM type::record(tabela, chave)} é o mesmo que ler o registro {@code tabela:chave}. */
+    private Statement.Select fromRecordCall(Statement.Select sel, Expr.Call call) {
+        if (!"type::record".equalsIgnoreCase(call.name()) || call.args().size() != 2) {
+            throw errorStmt(Messages.get("stmt_from_function"));
+        }
+        AxonValue table = eval(call.args().get(0));
+        AxonValue key = eval(call.args().get(1));
+        if (!table.isString() && !table.isTable() || key.isNull() || key.isNone()) {
+            throw errorStmt(Messages.get("stmt_from_function"));
+        }
+        Expr from = new Expr.RecordId(new Expr.Ident(Functions.text(table)), new Expr.Literal(key));
+        return new Statement.Select(sel.fields(), sel.valueOnly(), sel.only(), from, sel.cond(), sel.orders(),
+            sel.group(), sel.limit(), sel.start(), sel.fetch(), sel.joins(), sel.timeTravel(), sel.having(),
+            sel.groupAll());
     }
 
     // ------------------------------------------------------------------
@@ -2547,14 +2683,17 @@ public final class Executor {
         if (masking) {
             out.replaceAll(this::applyDataRuleMask);
         }
-        if (out.size() == 1 && (sel.only() || (sel.from() != null && isSingleTarget(sel.from())))) {
+        if (sel.only() && out.size() > 1) {
+            throw errorStmt(Messages.get("stmt_only_many", out.size()));
+        }
+        if (sel.only() && out.isEmpty() || out.size() == 1 && (sel.only() || (sel.from() != null && isSingleTarget(sel.from())))) {
             if (ds.auditSelect() && sel.from() != null) {
                 String tableName = tableName(sel.from());
                 if (tableName != null && !tableName.isBlank()) {
                     ds.auditLog(session, "SELECT", tableName, null, null, null);
                 }
             }
-            return out.get(0);
+            return out.isEmpty() ? AxonValue.nul() : out.get(0);
         }
         if (ds.auditSelect() && sel.from() != null) {
             String tableName = tableName(sel.from());
@@ -2736,7 +2875,6 @@ public final class Executor {
 
     private GroupAggregation streamAggregate(Database db, Statement.Select sel) {
         String table = ((Expr.Ident) sel.from()).name();
-        ensureTable(db, table);
         GroupAggregation aggregation = new GroupAggregation(sel, groupRowEval(), this::fieldName);
         List<Expr> rules = dataRulePredicates();
         Expr combinedRules = rules.isEmpty() ? null : rules.size() == 1 ? rules.get(0) : Expr.and(rules);
@@ -2955,7 +3093,6 @@ public final class Executor {
 
     private List<Document> streamWindowDocs(Database db, Statement.Select sel) {
         String table = ((Expr.Ident) sel.from()).name();
-        ensureTable(db, table);
         Window window = windowFor(db, sel);
         List<Document> out = new ArrayList<>();
         if (window.wanted() == 0) {
@@ -3006,7 +3143,6 @@ public final class Executor {
      */
     private List<Document> streamTopKDocs(Database db, Statement.Select sel) {
         String table = ((Expr.Ident) sel.from()).name();
-        ensureTable(db, table);
         Window window = windowFor(db, sel);
         List<Document> out = new ArrayList<>();
         if (window.wanted() == 0) {
@@ -4025,7 +4161,6 @@ return score;
         }
         List<Document> docs = new ArrayList<>();
         if (from instanceof Expr.Ident table) {
-            ensureTable(db, table.name());
         }
         for (RecordId rid2 : resolveTargets(from)) {
             Document doc = loadDoc(db, rid2);
@@ -4097,11 +4232,10 @@ return score;
         return ns != null && !ns.isBlank() && ds.databaseLink(ns, q.link()) == null;
     }
 
-    /** O banco do namespace citado em {@code banco.tabela}, já com a tabela garantida. */
+    /** O banco do namespace citado em {@code banco.tabela}. */
     private Database localQualifiedDatabase(String ns, Expr.Qualified q) {
         requireInReach(q.link());
         Database targetDb = ds.openDatabase(session, ns, q.link());
-        ensureTable(targetDb, q.table());
         return targetDb;
     }
 
@@ -4453,7 +4587,6 @@ return score;
      */
     private long countSourceRows(Database db, Expr from) {
         if (from instanceof Expr.Ident table) {
-            ensureTable(db, table.name());
             return countRecords(db, table.name());
         }
         if (from instanceof Expr.Qualified q && isLocalQualified(q)) {
@@ -4549,14 +4682,15 @@ return score;
             return List.of();
         }
         String table = tableName(sel.from());
-        AxonValue probe = AxonValue.object(Map.of(field, value));
-        String prefix = uniqueIndexPrefix(db, table, index, probe);
-        if (prefix == null) {
-            return List.of();
+        // a entrada pode ter saído do texto ou da ligação: procura todas as formas do valor
+        Set<String> rowKeys = new LinkedHashSet<>();
+        for (String prefix : uniqueIndexForms(db, table, index, AxonValue.object(Map.of(field, value)))) {
+            for (String key : records(db).keysWithPrefix(prefix)) {
+                rowKeys.add(key.substring(prefix.length()));
+            }
         }
         List<Document> docs = new ArrayList<>();
-        for (String key : records(db).keysWithPrefix(prefix)) {
-            String keyPart = key.substring(prefix.length());
+        for (String keyPart : rowKeys) {
             Document doc = loadDoc(db, new RecordId(table, parseKey(keyPart)));
             if (doc != null) {
                 docs.add(doc);
@@ -4760,7 +4894,7 @@ return score;
         }
         Map<String, Expr> aliases = new java.util.HashMap<>();
         for (Expr f : sel.fields()) {
-            if (f instanceof Expr.Alias a && !(a.expr() instanceof Expr.Ident)) {
+            if (f instanceof Expr.Alias a && !(a.expr() instanceof Expr.Ident id && id.name().equals(a.name()))) {
                 aliases.put(a.name(), a.expr());
             }
         }
@@ -5132,11 +5266,38 @@ return score;
         ds.removeControl(session, db.ns(), db.db(), ControlCommand.Kind.FIELD, table + ":" + field);
     }
 
+    /**
+     * O que o parser lê como coluna mas é uma cláusula sem suporte, e o CHECK de coluna que cita outra coluna (que
+     * seria avaliada como nome de tabela). Na releitura vale o que já está gravado.
+     */
+    private void checkColumnClause(String name, String type, Expr check) {
+        if (ds.isReplaying()) {
+            return;
+        }
+        if ("foreign".equalsIgnoreCase(name) && "key".equalsIgnoreCase(type)) {
+            throw errorStmt(Messages.get("stmt_foreign_key_unsupported"));
+        }
+        if (check != null) {
+            java.util.Set<String> cited = new java.util.TreeSet<>();
+            citedFields(check, cited);
+            cited.removeIf(other -> other.equalsIgnoreCase(name) || "now".equalsIgnoreCase(other)
+                || "current_timestamp".equalsIgnoreCase(other));
+            if (!cited.isEmpty()) {
+                throw errorStmt(Messages.get("stmt_column_check_other_column", name, cited.iterator().next()));
+            }
+        }
+    }
+
     private AxonValue runCreateTable(Statement.CreateTable ct) {
         Database db = db();
         if (ct.ifNotExists() && db.catalog().table(ct.name()) != null) {
             return AxonValue.nul();
         }
+        // a coluna id não vira campo, então o tipo dela não é usado
+        ct.columns().stream().filter(col -> !"id".equalsIgnoreCase(col.name())).forEach(col -> {
+            checkColumnClause(col.name(), col.type(), col.checkExpr());
+            checkColumnType(col.name(), col.type());
+        });
         Catalog.TableDef previous = db.catalog().table(ct.name());
         Catalog.TableDef def = new Catalog.TableDef(ct.name(), ct.schemafull(), previous != null && previous.drop());
         if (previous != null) {
@@ -5183,11 +5344,15 @@ return score;
 
     private AxonValue runDefineField(DefineField df) {
         Database db = db();
+        checkColumnType(df.name(), df.type());
         Catalog.TableDef def = ensureTable(db, df.table());
         if (df.embeddingName() != null) {
             checkEmbeddingField(db, def, df);
         }
         Catalog.FieldDef previous = def.fields().get(df.name());
+        if (previous != null && previous.notNull() && !ds.isReplaying()) {
+            throw errorStmt(Messages.get("stmt_define_field_not_null", df.name(), df.table()));
+        }
         def.fields().put(df.name(),
             new Catalog.FieldDef(df.name(), df.type(), df.readonly(), df.assertExpr(), df.defaultExpr(),
                 df.references(), df.embeddingName(), df.embeddingFrom()));
@@ -6322,11 +6487,28 @@ return score;
 
     private AxonValue runAlterTable(Statement.AlterTable at) {
         Database db = db();
+        if (!ds.isReplaying() && db.catalog().table(at.name()) == null) {
+            throw errorStmt(Messages.get("stmt_table_undefined", at.name()));
+        }
         Catalog.TableDef def = ensureTable(db, at.name());
+        for (Statement.AlterOp op : at.operations()) {
+            if (op instanceof Statement.AddColumn ac) {
+                if (!ds.isReplaying() && "constraint".equalsIgnoreCase(ac.name()) && ac.checkExpr() != null) {
+                    throw errorStmt(Messages.get("stmt_add_constraint_unsupported"));
+                }
+                checkColumnClause(ac.name(), ac.type(), ac.checkExpr());
+                checkColumnType(ac.name(), ac.type());
+            } else if (op instanceof Statement.ModifyColumn mc) {
+                checkColumnClause(mc.name(), mc.type(), mc.checkExpr());
+                checkColumnType(mc.name(), mc.type());
+            }
+        }
         // no replay um ALTER gravado pela rc1 no lugar da tabela fala de colunas que já não estão no catálogo
         if (!ds.isReplaying()) {
             checkAlterColumns(def, at);
+            checkAlterData(db, def, at);
         }
+        List<String> dropped = new ArrayList<>();
         for (Statement.AlterOp op : at.operations()) {
             switch (op) {
                 case Statement.AddColumn ac -> {
@@ -6337,6 +6519,7 @@ return score;
                 }
                 case Statement.DropColumn dc -> {
                     def.fields().remove(dc.name());
+                    dropped.add(dc.name());
                     forgetFieldDefinition(db, at.name(), dc.name());
                 }
                 case Statement.ModifyColumn mc -> {
@@ -6346,15 +6529,113 @@ return score;
                         mc.checkExpr() != null || existing == null ? mc.checkExpr() : existing.assertExpr(),
                         mc.defaultExpr() != null || existing == null ? mc.defaultExpr() : existing.defaultExpr(),
                         existing == null ? null : existing.references())
-                        .constrained(mc.notNull() || existing != null && existing.notNull(),
+                        .constrained(!mc.nullable() && (mc.notNull() || existing != null && existing.notNull()),
                             existing != null && existing.primaryKey()));
                     forgetFieldDefinition(db, at.name(), mc.name());
                 }
             }
         }
+        // os valores saem na execução; na releitura os registros já estão como o ALTER os deixou
+        if (!ds.isReplaying() && !dropped.isEmpty()) {
+            removeColumnValues(db, at.name(), dropped);
+        }
         persistTable(db, at.name());
         refreshPrimaryKey(db, at.name());
         return AxonValue.nul();
+    }
+
+    /** Percorre os registros gravados de uma tabela, em ordem de chave. */
+    private void forEachRecord(Database db, String table, java.util.function.Consumer<Document> action) {
+        String prefix = db.ns() + "\u0000" + db.db() + "\u0000" + table + "\u0000";
+        List<String> keys = new ArrayList<>();
+        scanRecordKeys(records(db), prefix, key -> {
+            keys.add(key);
+            return true;
+        });
+        for (String key : keys) {
+            Document doc = loadDoc(db, new RecordId(table, parseKey(key.substring(prefix.length()))));
+            if (doc != null) {
+                action.accept(doc);
+            }
+        }
+    }
+
+    /** Recusa o ALTER que os dados já gravados não comportam, antes de qualquer mudança. */
+    private void checkAlterData(Database db, Catalog.TableDef def, Statement.AlterTable at) {
+        for (Statement.AlterOp op : at.operations()) {
+            if (op instanceof Statement.DropColumn dc) {
+                checkDroppable(db, def, dc.name());
+            } else if (op instanceof Statement.ModifyColumn mc) {
+                Catalog.FieldDef existing = def.fields().get(mc.name());
+                if (existing == null) {
+                    continue;
+                }
+                if (mc.nullable() && existing.primaryKey()) {
+                    throw errorStmt(Messages.get("stmt_primary_key_nullable", mc.name()));
+                }
+                boolean retyped = mc.type() != null && !mc.type().equalsIgnoreCase(existing.type());
+                boolean required = mc.notNull() && !existing.notNull() && !existing.primaryKey();
+                if (!retyped && !required) {
+                    continue;
+                }
+                forEachRecord(db, def.name(), doc -> {
+                    AxonValue value = doc.current().asObject().get(mc.name());
+                    if (value == null || value.isNull() || value.isNone()) {
+                        if (required) {
+                            throw errorStmt(Messages.get("stmt_modify_data_missing", mc.name(), doc.id()));
+                        }
+                    } else if (retyped && !fits(mc.type(), value)) {
+                        throw errorStmt(Messages.get("stmt_modify_data_mismatch", mc.name(), doc.id(), mc.type()));
+                    }
+                });
+            }
+        }
+    }
+
+    /** O valor gravado cabe no tipo como está, sem precisar ser convertido. */
+    private boolean fits(String type, AxonValue value) {
+        AxonValue coerced = coerceType(type, value);
+        if (coerced == null) {
+            return false;
+        }
+        String t = type.toLowerCase(java.util.Locale.ROOT);
+        if (t.startsWith("record") || t.startsWith("vector") || t.startsWith("geometry")) {
+            return true;
+        }
+        return sameValue(coerced, value) || coerced.isNumber() && value.isNumber() && coerced.compareTo(value) == 0;
+    }
+
+    private void checkDroppable(Database db, Catalog.TableDef def, String column) {
+        for (Catalog.IndexDef index : def.indexes().values()) {
+            if (index.columns().stream().anyMatch(c -> c.equals(column) || c.startsWith(column + "."))) {
+                throw errorStmt(Messages.get("stmt_drop_column_indexed", column, index.name()));
+            }
+        }
+        var partitioning = db.catalog().partitioning(def.name());
+        if (partitioning != null && partitioning.field().equals(column)) {
+            throw errorStmt(Messages.get("stmt_drop_column_indexed", column, "PARTITION BY"));
+        }
+        var ttl = db.catalog().ttl(def.name());
+        if (ttl != null && ttl.field().equals(column)) {
+            throw errorStmt(Messages.get("stmt_drop_column_indexed", column, "TTL"));
+        }
+        if (column.equals(def.shardBy())) {
+            throw errorStmt(Messages.get("stmt_drop_column_indexed", column, "SHARD BY"));
+        }
+        String use = ColumnReferences.find(db.catalog(), def, column);
+        if (use != null) {
+            throw errorStmt(Messages.get("stmt_drop_column_referenced", column, use));
+        }
+    }
+
+    /** Apaga dos registros os valores das colunas removidas. Não é uma escrita do usuário: não dispara eventos. */
+    private void removeColumnValues(Database db, String table, List<String> columns) {
+        forEachRecord(db, table, doc -> {
+            Map<String, AxonValue> current = new LinkedHashMap<>(doc.current().asObject());
+            if (current.keySet().removeAll(columns)) {
+                records(db).put(doc.id().storageKey(db.ns(), db.db()), encode(AxonValue.object(current)));
+            }
+        });
     }
 
     /** Confere o ALTER inteiro antes de mudar o catálogo: ou todas as operações valem, ou nenhuma. */
@@ -6960,6 +7241,9 @@ return score;
             case Expr.Qualified q -> AxonValue.table(q.table());
             case Expr.Param p -> {
                 AxonValue v = parameter(p.name());
+                if (v == null && requiresDefinition(p.name())) {
+                    throw errorStmt(Messages.get("stmt_variable_undefined", p.name()));
+                }
                 yield v == null ? AxonValue.none() : v;
             }
             case Expr.Path p -> invokePath(p);
@@ -6973,7 +7257,7 @@ return score;
             case Expr.Binary b -> evalBinary(b);
             case Expr.Cast c -> evalCast(c);
             case Expr.Idiom i -> evalIdiom(i, null);
-            case Expr.Range r -> { yield AxonValue.nul(); }
+            case Expr.Range r -> throw errorStmt(Messages.get("stmt_range_value"));
             case Expr.SubQuery sq -> evalSubQuery(sq);
             case Expr.Alias a -> eval(a.expr());
         };
@@ -7079,11 +7363,11 @@ return score;
             if (id.name().equals("*")) {
                 return ridAsValue(doc.id());
             }
-            AxonValue fv = fieldValue(doc.current(), id.name());
-            if (!fv.isNone() && !fv.isNull()) {
-                return fv;
-            }
-            return doc.current();
+            // só o nome da tabela do próprio registro vale como qualificador (tabela.campo). Um campo que falta não
+            // pode cair no registro: dono.equipe leria o equipe dele e liberaria o que a política nega
+            boolean qualifier = id.name().equals(doc.id().table())
+                && !(doc.current().isObject() && doc.current().asObject().containsKey(id.name()));
+            return qualifier ? doc.current() : fieldValue(doc.current(), id.name());
         }
         return eval(base);
     }
@@ -7223,7 +7507,7 @@ return score;
             return fieldValue(doc.current(), id.name());
         }
         if (f instanceof Expr.SubQuery || f instanceof Expr.Call || f instanceof Expr.Binary
-            || f instanceof Expr.ObjectLit || f instanceof Expr.ArrayLit) {
+            || f instanceof Expr.ObjectLit || f instanceof Expr.ArrayLit || f instanceof Expr.Cast) {
             return evalExprInDoc(f, doc);
         }
         if (f instanceof Expr.Idiom i) {
@@ -7256,6 +7540,9 @@ return score;
         }
         if (e instanceof Expr.Alias a) {
             return evalExprInDoc(a.expr(), doc);
+        }
+        if (e instanceof Expr.Cast c) {
+            return cast(c.type(), evalExprInDoc(c.operand(), doc));
         }
         if (e instanceof Expr.SubQuery sq) {
             // subquery correlacionada: o registro externo fica em $parent
@@ -7293,15 +7580,166 @@ return score;
     }
 
     private AxonValue evalBinary(Expr.Binary b) {
-        AxonValue l = eval(b.left());
-        AxonValue r = eval(b.right());
-        return binaryOp(b.op(), l, r);
+        return evalBinary(b, this::eval);
     }
 
     private AxonValue evalBinary(Expr.Binary b, Document doc) {
-        AxonValue left = evalExprInDoc(b.left(), doc);
-        AxonValue right = evalExprInDoc(b.right(), doc);
+        return evalBinary(b, e -> evalExprInDoc(e, doc));
+    }
+
+    private AxonValue evalBinary(Expr.Binary b, java.util.function.Function<Expr, AxonValue> operand) {
+        boolean inside = b.op() == Expr.BinaryOp.INSIDE || b.op() == Expr.BinaryOp.NOT_INSIDE;
+        if (inside && b.right() instanceof Expr.Range range) {
+            boolean found = inRange(operand.apply(b.left()), range, operand);
+            return AxonValue.bool(found == (b.op() == Expr.BinaryOp.INSIDE));
+        }
+        boolean contain = b.op() == Expr.BinaryOp.CONTAIN || b.op() == Expr.BinaryOp.NOT_CONTAIN;
+        if (contain && b.left() instanceof Expr.Range range) {
+            boolean found = inRange(operand.apply(b.right()), range, operand);
+            return AxonValue.bool(found == (b.op() == Expr.BinaryOp.CONTAIN));
+        }
+        // em $x ?? y e $x ?: y a variável pode não existir: é o jeito de lhe dar um padrão
+        boolean fallback = b.op() == Expr.BinaryOp.COALESCE || b.op() == Expr.BinaryOp.TERNARY;
+        AxonValue left;
+        if (fallback && rootsAtParam(b.left())) {
+            optionalParams++;
+            try {
+                left = operand.apply(b.left());
+            } finally {
+                optionalParams--;
+            }
+        } else {
+            left = operand.apply(b.left());
+        }
+        AxonValue right = operand.apply(b.right());
+        // sobre um campo, CONTAINS procura no texto da ligação, como quando ela era gravada como texto. O resultado de
+        // uma travessia continua comparado por inteiro: um trecho do id não basta
+        switch (b.op()) {
+            case CONTAIN, NOT_CONTAIN, CONTAIN_ALL, CONTAIN_ANY, CONTAIN_NONE -> {
+                left = fieldText(b.left(), left);
+                // procurada num texto ou nas chaves de um objeto, a ligação vale o texto dela: sem isso um
+                // NOT CONTAINS sobre uma lista de bloqueio passaria a liberar
+                if (textual(left)) {
+                    right = needleText(b.right(), right);
+                }
+            }
+            case INSIDE, NOT_INSIDE, ALL_INSIDE, ANY_INSIDE, NONE_INSIDE -> {
+                right = fieldText(b.right(), right);
+                if (textual(right)) {
+                    left = needleText(b.left(), left);
+                }
+            }
+            default -> {
+            }
+        }
         return binaryOp(b.op(), left, right);
+    }
+
+    private static boolean rootsAtParam(Expr e) {
+        return e instanceof Expr.Param || e instanceof Expr.Idiom i && rootsAtParam(i.base());
+    }
+
+    private boolean inRange(AxonValue value, Expr.Range range,
+                            java.util.function.Function<Expr, AxonValue> operand) {
+        if (value.isNull() || value.isNone()) {
+            return false;
+        }
+        Integer low = order(value, operand.apply(range.start()));
+        Integer high = order(value, operand.apply(range.end()));
+        return low != null && high != null && (range.skipStart() ? low > 0 : low >= 0)
+            && (range.inclusive() ? high <= 0 : high < 0);
+    }
+
+    /** Variáveis que o motor define conforme o contexto: ausentes valem NONE. */
+    private static final java.util.Set<String> CONTEXT_VARIABLES = java.util.Set.of(
+        "auth", "token", "session", "access", "scope", "before", "after", "value", "input", "parent", "this",
+        "event", "self", "ns", "db", "namespace", "database");
+
+    private int optionalParams;
+
+    private boolean requiresDefinition(String name) {
+        return optionalParams == 0 && !ds.isReplaying() && !CONTEXT_VARIABLES.contains(name)
+            && INSIDE_POLICY.get() == null && evaluatingPolicy.get() == null && session.definitionScope() == null;
+    }
+
+    /**
+     * A ordem entre dois valores, ou {@code null} quando os tipos não se comparam. Texto que representa um número ou
+     * uma data é lido como tal. Nulo e ausente continuam abaixo de qualquer valor.
+     */
+    private Integer order(AxonValue l, AxonValue r) {
+        if (l.isNull() || l.isNone() || r.isNull() || r.isNone() || l.type() == r.type()) {
+            return l.compareTo(r);
+        }
+        if (l.isString()) {
+            Integer reversed = order(r, l);
+            return reversed == null ? null : -Integer.signum(reversed);
+        }
+        if (!r.isString()) {
+            return null;
+        }
+        String text = r.asString().trim();
+        if (l.isNumber()) {
+            AxonValue number = tryDecimal(text);
+            return number == null ? null : l.compareTo(number);
+        }
+        if (l.isDatetime()) {
+            // só a data vale meia-noite UTC, como em <datetime>
+            AxonValue instant = tryInstant(text.length() == 10 ? text + "T00:00:00Z" : text);
+            return instant == null ? null : l.compareTo(instant);
+        }
+        if (l.isRecordId()) {
+            return l.asRecordId().toString().compareTo(r.asString());
+        }
+        if (l.isUuid()) {
+            return l.toString().compareTo(r.asString());
+        }
+        return null;
+    }
+
+    private AxonValue comparison(AxonValue l, AxonValue r, java.util.function.IntPredicate accepts) {
+        Integer c = order(l, r);
+        return AxonValue.bool(c != null && accepts.test(c));
+    }
+
+    private static AxonValue fieldText(Expr source, AxonValue value) {
+        return isStoredField(source) && value != null && value.isRecordId()
+            ? AxonValue.str(value.asRecordId().toString()) : value;
+    }
+
+    /** Um campo de registro, por nome ou caminho; o resultado de uma travessia ou função não é. */
+    private static boolean isStoredField(Expr source) {
+        if (source instanceof Expr.Ident) {
+            return true;
+        }
+        return source instanceof Expr.Idiom i
+            && (i.base() instanceof Expr.Ident || i.base() instanceof Expr.Param p
+                && Set.of("before", "after", "this", "parent").contains(p.name()))
+            && i.parts().stream().allMatch(part -> part instanceof Expr.Part.Field);
+    }
+
+    private static boolean textual(AxonValue haystack) {
+        return haystack != null && (haystack.isString() || haystack.isObject());
+    }
+
+    /** O que se procura, com as ligações vindas de campos trocadas pelo texto; vale para os itens de uma lista. */
+    private static AxonValue needleText(Expr source, AxonValue value) {
+        if (value == null) {
+            return null;
+        }
+        if (source instanceof Expr.ArrayLit list && value.isArray() && list.items().size() == value.asArray().size()) {
+            List<AxonValue> out = new ArrayList<>();
+            for (int i = 0; i < list.items().size(); i++) {
+                out.add(needleText(list.items().get(i), value.asArray().get(i)));
+            }
+            return AxonValue.array(out);
+        }
+        if (isStoredField(source)) {
+            return value.isArray()
+                ? AxonValue.array(value.asArray().stream().map(item -> item.isRecordId()
+                    ? AxonValue.str(item.asRecordId().toString()) : item).toList())
+                : fieldText(source, value);
+        }
+        return value;
     }
 
     private AxonValue binaryOp(Expr.BinaryOp op, AxonValue l, AxonValue r) {
@@ -7309,12 +7747,13 @@ return score;
             case AND -> truthy(l) && truthy(r) ? AxonValue.bool(true) : AxonValue.bool(false);
             case OR -> truthy(l) || truthy(r) ? AxonValue.bool(true) : AxonValue.bool(false);
             case EQ -> AxonValue.bool(equal(l, r));
-            case EQ_EXACT -> AxonValue.bool(l.equals(r));
+            case EQ_EXACT -> AxonValue.bool(sameValue(l, r));
             case NE -> AxonValue.bool(!equal(l, r));
-            case LT -> AxonValue.bool(l.compareTo(r) < 0);
-            case GT -> AxonValue.bool(l.compareTo(r) > 0);
-            case LE -> AxonValue.bool(l.compareTo(r) <= 0);
-            case GE -> AxonValue.bool(l.compareTo(r) >= 0);
+            case LT -> comparison(l, r, c -> c < 0);
+            case GT -> comparison(l, r, c -> c > 0);
+            case LE -> comparison(l, r, c -> c <= 0);
+            case GE -> comparison(l, r, c -> c >= 0);
+            case TERNARY -> truthy(l) ? l : r;
             case ADD -> add(l, r);
             case SUB -> sub(l, r);
             case MUL -> Arith.mul(l, r);
@@ -7401,10 +7840,10 @@ return score;
             // índice HNSW ou da distância, então a condição em si deixa passar todo vetor
             return true;
         }
-        if (!text.isString() || !query.isString()) {
+        if (!(text.isString() || text.isRecordId()) || !query.isString()) {
             return false;
         }
-        String haystack = text.asString().toLowerCase(java.util.Locale.ROOT);
+        String haystack = Functions.text(text).toLowerCase(java.util.Locale.ROOT);
         for (String term : query.asString().toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\p{N}_]+")) {
             if (!term.isBlank() && !haystack.contains(term)) {
                 return false;
@@ -7452,7 +7891,22 @@ return score;
         if (a.isString() && b.isRecordId()) {
             return b.asRecordId().toString().equals(a.asString());
         }
-        return a.equals(b);
+        return sameValue(a, b);
+    }
+
+    /**
+     * Igualdade de tipo exato, salvo entre ligação e o texto dela, que dados gravados até a 1.0.3 ainda têm. Entre duas
+     * ligações vale a identidade: {@code t:'1'} não é {@code t:1}.
+     */
+    private static boolean sameValue(AxonValue a, AxonValue b) {
+        if (a.isRecordId() && b.isRecordId()) {
+            return a.equals(b);
+        }
+        if (a.isRecordId() && b.isString() || a.isString() && b.isRecordId()) {
+            return a.toString().equals(b.isString() ? b.asString() : "")
+                || b.toString().equals(a.isString() ? a.asString() : "");
+        }
+        return a.equals(b) || a.linksAsText().equals(b.linksAsText());
     }
 
     private AxonValue add(AxonValue l, AxonValue r) {
@@ -7462,7 +7916,7 @@ return score;
         if (r.isDatetime() && l.isDuration()) {
             return AxonValue.datetime(r.asInstant().plusMillis(l.asDuration().millis()));
         }
-        if (l.isString() || r.isString()) {
+        if (l.isString() || r.isString() || l.isRecordId() && r.isRecordId()) {
             return Arith.concat(l, r);
         }
         return Arith.add(l, r);
@@ -7516,14 +7970,18 @@ return score;
     }
 
     private AxonValue evalCast(Expr.Cast c) {
-        AxonValue v = eval(c.operand());
-        return switch (c.type().toLowerCase()) {
+        return cast(c.type(), eval(c.operand()));
+    }
+
+    private AxonValue cast(String type, AxonValue v) {
+        return switch (type.toLowerCase()) {
             case "int" -> Functions.call("type::int", List.of(v));
-            case "float", "number" -> AxonValue.num(v.asDouble());
+            case "float" -> Functions.call("type::float", List.of(v));
+            case "number" -> Functions.call("type::number", List.of(v));
             case "decimal" -> Functions.call("type::decimal", List.of(v));
             case "string" -> v.isNull() || v.isNone() ? v : AxonValue.str(Functions.text(v));
             case "bool" -> Functions.call("type::bool", List.of(v));
-            case "datetime" -> v;
+            case "datetime" -> Functions.call("type::datetime", List.of(v));
             default -> v;
         };
     }
@@ -8048,8 +8506,9 @@ return score;
         return new Document(rid, record);
     }
 
+    /** Os bytes de um registro ou das propriedades de uma aresta: as ligações são gravadas como ligações. */
     private byte[] encode(AxonValue v) {
-        return AxonJson.encode(v);
+        return AxonJson.encodeStored(v);
     }
 
     private AxonValue decode(byte[] b) {
@@ -8509,8 +8968,8 @@ return score;
         }
         for (String column : columns) {
             AxonValue value = record.asObject().get(column);
-            if (value != null && value.isString()) {
-                for (String term : analyze(value.asString(), analyzer)) {
+            if (value != null && (value.isString() || value.isRecordId())) {
+                for (String term : analyze(Functions.text(value), analyzer)) {
                     freq.merge(term, 1, Integer::sum);
                 }
             }

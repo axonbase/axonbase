@@ -1,5 +1,7 @@
 package com.axonbase.core.engine;
 
+import com.axonbase.common.AxonError;
+import com.axonbase.common.Messages;
 import com.axonbase.core.catalog.Document;
 import com.axonbase.core.catalog.RecordId;
 import com.axonbase.parser.ast.Expr;
@@ -113,9 +115,68 @@ final class GroupAggregation {
             }
         }
         this.having = sel.having() == null ? null : extract(sel.having());
+        checkReferences();
         for (Statement.OrderTerm o : sel.orders()) {
             orders.add(new Statement.OrderTerm(extract(o.field()), o.descending()));
         }
+    }
+
+    /**
+     * Recusa o que viria de um registro qualquer do grupo. Sem GROUP BY nenhuma coluna pode ser solta, e o HAVING só
+     * enxerga agregados, expressões do GROUP BY e colunas do SELECT feitas deles.
+     */
+    private void checkReferences() {
+        Set<String> grouped = new HashSet<>();
+        for (Expr g : groupExprs) {
+            if (g instanceof Expr.Ident id) {
+                grouped.add(id.name());
+            }
+        }
+        boolean star = sel.fields().stream().anyMatch(f -> f instanceof Expr.Ident id && id.name().equals("*"));
+        if (star && groupExprs.isEmpty()) {
+            throw AxonError.internal(Messages.get("stmt_loose_field", "*"));
+        }
+        for (Column c : columns) {
+            String loose = loose(c.expr(), Set.of());
+            if (loose == null) {
+                grouped.add(c.name());
+            } else if (groupExprs.isEmpty()) {
+                throw AxonError.internal(Messages.get("stmt_loose_field", loose));
+            }
+        }
+        String outside = having == null ? null : loose(having, grouped);
+        if (outside != null) {
+            throw AxonError.internal(Messages.get("stmt_having_column", outside));
+        }
+    }
+
+    /** O primeiro nome lido de um registro e não de um grupo, ou {@code null}. */
+    private String loose(Expr e, Set<String> allowed) {
+        if (e == null || groupExprs.contains(e)) {
+            return null;
+        }
+        return switch (e) {
+            case Expr.Ident id -> id.name().startsWith(SLOT) || allowed.contains(id.name())
+                || id.name().equalsIgnoreCase("now") || id.name().equalsIgnoreCase("current_timestamp")
+                ? null : id.name();
+            case Expr.Idiom i -> loose(i.base(), allowed);
+            case Expr.Alias a -> loose(a.expr(), allowed);
+            case Expr.Binary b -> first(loose(b.left(), allowed), loose(b.right(), allowed));
+            case Expr.Unary u -> loose(u.operand(), allowed);
+            case Expr.Cast c -> loose(c.operand(), allowed);
+            case Expr.Range r -> first(loose(r.start(), allowed), loose(r.end(), allowed));
+            case Expr.Call c -> c.args().stream().map(a -> loose(a, allowed))
+                .filter(java.util.Objects::nonNull).findFirst().orElse(null);
+            case Expr.ArrayLit a -> a.items().stream().map(item -> loose(item, allowed))
+                .filter(java.util.Objects::nonNull).findFirst().orElse(null);
+            case Expr.ObjectLit o -> o.entries().stream().map(en -> loose(en.value(), allowed))
+                .filter(java.util.Objects::nonNull).findFirst().orElse(null);
+            default -> null;
+        };
+    }
+
+    private static String first(String a, String b) {
+        return a != null ? a : b;
     }
 
     /** Há agregado em algum lugar da expressão (sem olhar dentro de subqueries, que agregam por conta própria). */
@@ -277,7 +338,9 @@ final class GroupAggregation {
             for (int i = 0; i < specs.size(); i++) {
                 body.put(SLOT + i, g.states[i].result());
             }
-            Document ctx = row(body);
+            // a linha do grupo mantém a tabela, para tabela.campo continuar valendo
+            String table = rep.id().table();
+            Document ctx = row(table, body);
             Map<String, AxonValue> row = new LinkedHashMap<>();
             for (int i : hiddenGroups) {
                 row.put("group." + i, rowEval.eval(groupExprs.get(i), rep));
@@ -290,7 +353,7 @@ final class GroupAggregation {
                 // apelidos do SELECT valem em HAVING e ORDER BY e têm prioridade sobre colunas de mesmo nome
                 Map<String, AxonValue> visible = new LinkedHashMap<>(body);
                 visible.putAll(row);
-                ctxWithOutput = row(visible);
+                ctxWithOutput = row(table, visible);
             }
             if (having != null && !rowEval.truthy(rowEval.eval(having, ctxWithOutput))) {
                 continue;
@@ -323,12 +386,12 @@ final class GroupAggregation {
         };
     }
 
-    private static Document row(Map<String, AxonValue> body) {
-        return new Document(new RecordId(ROW_TABLE, AxonValue.num(0)), AxonValue.object(body));
+    private static Document row(String table, Map<String, AxonValue> body) {
+        return new Document(new RecordId(table, AxonValue.num(0)), AxonValue.object(body));
     }
 
     private static Document emptyRow() {
-        return row(Map.of());
+        return row(ROW_TABLE, Map.of());
     }
 
     /** Chave estável de um valor: 1 e 1.0 são o mesmo grupo e o mesmo valor distinto. */
@@ -339,7 +402,7 @@ final class GroupAggregation {
         if (v.isNumber()) {
             return "n" + v.asDecimal().stripTrailingZeros().toPlainString();
         }
-        return "t" + v;
+        return "t" + v.linksAsText();
     }
 
     // ----------------------------------------------------------------- acumuladores

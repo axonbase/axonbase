@@ -166,9 +166,9 @@ class RpcContractTest {
             "{\"id\":4,\"method\":\"query\",\"params\":[\"RETURN $idade\"]}", s)).asLong());
 
         rpc.dispatch("{\"id\":5,\"method\":\"unset\",\"params\":[\"nome\"]}", s);
-        // NONE e null colapsam em `null` no wire JSON: a leitura devolve null.
-        assertTrue(result(rpc.dispatch(
-            "{\"id\":6,\"method\":\"query\",\"params\":[\"RETURN $nome\"]}", s)).isNull());
+        // depois do unset a variável não existe mais: usá-la é erro
+        assertTrue(rpc.dispatch(
+            "{\"id\":6,\"method\":\"query\",\"params\":[\"RETURN $nome\"]}", s).toString().contains("$nome"));
         assertFalse(s.vars().contains("nome"));
         assertTrue(s.vars().contains("idade"));
     }
