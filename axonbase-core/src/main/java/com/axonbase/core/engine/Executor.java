@@ -1863,6 +1863,9 @@ public final class Executor {
                 : v.isString() ? tryDouble(v.asString()) : null;
             case "string" -> v.isString() ? v : AxonValue.str(Functions.text(v));
             case "bool" -> v.isBool() ? v : null;
+            case "decimal" -> v.isNumber() ? v : v.isString() ? tryDecimal(v.asString()) : null;
+            // o texto fica como veio: só se confere que ele é um UUID
+            case "uuid" -> v.isUuid() || v.isString() && UUID_TEXT.matcher(v.asString()).matches() ? v : null;
             case "datetime" -> v.isDatetime() ? v
                 : v.isString() ? tryInstant(v.asString()) : null;
             case "array" -> v.isArray() ? v : null;
@@ -1874,6 +1877,39 @@ public final class Executor {
                     && v.asArray().stream().allMatch(AxonValue::isNumber) ? v : null)
                 : v;
         };
+    }
+
+    private static final java.util.regex.Pattern UUID_TEXT = java.util.regex.Pattern.compile(
+        "\\p{XDigit}{8}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{12}");
+
+    private AxonValue tryDecimal(String s) {
+        try {
+            return AxonValue.num(new java.math.BigDecimal(s.trim()));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static final java.util.Set<String> COLUMN_TYPES = java.util.Set.of(
+        "any", "string", "int", "float", "number", "decimal", "bool", "datetime", "uuid", "duration", "bytes",
+        "array", "set", "object", "record", "geometry", "vector");
+
+    /** Os únicos tipos com parâmetro: {@code record<tabela>}, {@code geometry<forma>} e {@code vector<N>}. */
+    private static final java.util.regex.Pattern PARAMETERIZED_TYPE = java.util.regex.Pattern.compile(
+        "(record|geometry)<[^<>]+>|vector<[1-9][0-9]*>");
+
+    /**
+     * Recusa o tipo que o motor não conhece antes de mudar o catálogo. Na releitura vale o que já está gravado:
+     * versões anteriores aceitavam qualquer nome.
+     */
+    private void checkColumnType(String column, String type) {
+        if (type == null || ds.isReplaying()) {
+            return;
+        }
+        String t = type.toLowerCase(java.util.Locale.ROOT);
+        if (!COLUMN_TYPES.contains(t) && !PARAMETERIZED_TYPE.matcher(t).matches()) {
+            throw errorStmt(Messages.get("stmt_field_type_unknown", type, column));
+        }
     }
 
     private boolean isGeometry(AxonValue value) {
@@ -5137,6 +5173,9 @@ return score;
         if (ct.ifNotExists() && db.catalog().table(ct.name()) != null) {
             return AxonValue.nul();
         }
+        // a coluna id não vira campo, então o tipo dela não é usado
+        ct.columns().stream().filter(col -> !"id".equalsIgnoreCase(col.name()))
+            .forEach(col -> checkColumnType(col.name(), col.type()));
         Catalog.TableDef previous = db.catalog().table(ct.name());
         Catalog.TableDef def = new Catalog.TableDef(ct.name(), ct.schemafull(), previous != null && previous.drop());
         if (previous != null) {
@@ -5183,6 +5222,7 @@ return score;
 
     private AxonValue runDefineField(DefineField df) {
         Database db = db();
+        checkColumnType(df.name(), df.type());
         Catalog.TableDef def = ensureTable(db, df.table());
         if (df.embeddingName() != null) {
             checkEmbeddingField(db, def, df);
@@ -6323,6 +6363,13 @@ return score;
     private AxonValue runAlterTable(Statement.AlterTable at) {
         Database db = db();
         Catalog.TableDef def = ensureTable(db, at.name());
+        for (Statement.AlterOp op : at.operations()) {
+            if (op instanceof Statement.AddColumn ac) {
+                checkColumnType(ac.name(), ac.type());
+            } else if (op instanceof Statement.ModifyColumn mc) {
+                checkColumnType(mc.name(), mc.type());
+            }
+        }
         // no replay um ALTER gravado pela rc1 no lugar da tabela fala de colunas que já não estão no catálogo
         if (!ds.isReplaying()) {
             checkAlterColumns(def, at);
@@ -7223,7 +7270,7 @@ return score;
             return fieldValue(doc.current(), id.name());
         }
         if (f instanceof Expr.SubQuery || f instanceof Expr.Call || f instanceof Expr.Binary
-            || f instanceof Expr.ObjectLit || f instanceof Expr.ArrayLit) {
+            || f instanceof Expr.ObjectLit || f instanceof Expr.ArrayLit || f instanceof Expr.Cast) {
             return evalExprInDoc(f, doc);
         }
         if (f instanceof Expr.Idiom i) {
@@ -7256,6 +7303,9 @@ return score;
         }
         if (e instanceof Expr.Alias a) {
             return evalExprInDoc(a.expr(), doc);
+        }
+        if (e instanceof Expr.Cast c) {
+            return cast(c.type(), evalExprInDoc(c.operand(), doc));
         }
         if (e instanceof Expr.SubQuery sq) {
             // subquery correlacionada: o registro externo fica em $parent
@@ -7516,14 +7566,18 @@ return score;
     }
 
     private AxonValue evalCast(Expr.Cast c) {
-        AxonValue v = eval(c.operand());
-        return switch (c.type().toLowerCase()) {
+        return cast(c.type(), eval(c.operand()));
+    }
+
+    private AxonValue cast(String type, AxonValue v) {
+        return switch (type.toLowerCase()) {
             case "int" -> Functions.call("type::int", List.of(v));
-            case "float", "number" -> AxonValue.num(v.asDouble());
+            case "float" -> Functions.call("type::float", List.of(v));
+            case "number" -> Functions.call("type::number", List.of(v));
             case "decimal" -> Functions.call("type::decimal", List.of(v));
             case "string" -> v.isNull() || v.isNone() ? v : AxonValue.str(Functions.text(v));
             case "bool" -> Functions.call("type::bool", List.of(v));
-            case "datetime" -> v;
+            case "datetime" -> Functions.call("type::datetime", List.of(v));
             default -> v;
         };
     }
