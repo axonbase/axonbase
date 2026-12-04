@@ -88,6 +88,23 @@ class MissingPathStartTest {
     }
 
     @Test
+    void apelidoContinuaQualificando() {
+        assertEquals("[doc:nulo, doc:sem]", ids("SELECT * FROM doc d WHERE d.equipe = 'a'", local()));
+        assertEquals("[{\"d.equipe\": \"a\", \"d.dono.equipe\": null}]",
+            run("SELECT d.equipe, d.dono.equipe FROM doc d WHERE d.equipe = 'a' AND d.id = 'doc:sem'").toString());
+        assertEquals("[doc:ligado]", ids("SELECT * FROM doc d WHERE d.dono.equipe = 'a' ORDER BY d.n", local()));
+
+        run("CREATE o:1 SET alvo = 'doc:sem', total = 5");
+        AxonValue joined = run("SELECT d.equipe, p.total FROM doc d JOIN o p ON d.id = p.alvo");
+        assertEquals("[{\"d.equipe\": \"a\", \"p.total\": 5}]", joined.toString());
+
+        run("UPDATE doc d SET d.n = d.n + 7 WHERE d.id = 'doc:sem'");
+        assertEquals("[doc:sem]", ids("SELECT * FROM doc WHERE n = 7", local()));
+        run("DELETE doc d WHERE d.n = 7");
+        assertEquals(2, run("SELECT * FROM doc").asArray().size());
+    }
+
+    @Test
     void dataRuleNaLeituraEscritaECriacao() {
         run("CREATE DATA RULE minha APPLY dono.equipe = 'a'");
         Session who = operator("minha");

@@ -25,10 +25,15 @@ import com.axonbase.value.AxonValue;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static com.axonbase.parser.token.TokenType.ARROW;
+import static com.axonbase.parser.token.TokenType.DOT;
+import static com.axonbase.parser.token.TokenType.RPAREN;
+import static com.axonbase.parser.token.TokenType.LPAREN;
 import static com.axonbase.parser.token.TokenType.B_ARROW;
 import static com.axonbase.parser.token.TokenType.BANG;
 import static com.axonbase.parser.token.TokenType.BYTES;
@@ -37,7 +42,6 @@ import static com.axonbase.parser.token.TokenType.COLON_COLON;
 import static com.axonbase.parser.token.TokenType.COMMA;
 import static com.axonbase.parser.token.TokenType.DATETIME;
 import static com.axonbase.parser.token.TokenType.DECIMAL;
-import static com.axonbase.parser.token.TokenType.DOT;
 import static com.axonbase.parser.token.TokenType.DOT_DOT;
 import static com.axonbase.parser.token.TokenType.DOT_DOT_EQ;
 import static com.axonbase.parser.token.TokenType.DURATION;
@@ -56,7 +60,6 @@ import static com.axonbase.parser.token.TokenType.LARROW;
 import static com.axonbase.parser.token.TokenType.LBRACE;
 import static com.axonbase.parser.token.TokenType.LBRACKET;
 import static com.axonbase.parser.token.TokenType.LE;
-import static com.axonbase.parser.token.TokenType.LPAREN;
 import static com.axonbase.parser.token.TokenType.MINUS;
 import static com.axonbase.parser.token.TokenType.NE;
 import static com.axonbase.parser.token.TokenType.PARAM;
@@ -66,7 +69,6 @@ import static com.axonbase.parser.token.TokenType.QMARK_COLON;
 import static com.axonbase.parser.token.TokenType.QUESTION_QUESTION;
 import static com.axonbase.parser.token.TokenType.RBRACE;
 import static com.axonbase.parser.token.TokenType.RBRACKET;
-import static com.axonbase.parser.token.TokenType.RPAREN;
 import static com.axonbase.parser.token.TokenType.SEMI;
 import static com.axonbase.parser.token.TokenType.SLASH;
 import static com.axonbase.parser.token.TokenType.STAR;
@@ -81,7 +83,8 @@ public final class Parser {
     private int pos;
 
     public Parser(List<Token> tokens) {
-        this.tokens = tokens;
+        // cópia: os apelidos de tabela são resolvidos nos próprios tokens
+        this.tokens = new java.util.ArrayList<>(tokens);
     }
 
     public static Query parse(String sql) {
@@ -840,11 +843,12 @@ public final class Parser {
         boolean only = matchKeyword("only");
         Expr target = parseTarget();
         String alias = consumeAlias();
+        dropQualifier(alias, target);
         Data data = null;
         if (matchKeyword("content")) {
             data = new Data.Content(parseExpr());
         } else if (matchKeyword("set")) {
-            data = new Data.SetClause(withoutQualifier(parseAssignments(), alias));
+            data = new Data.SetClause(parseAssignments());
         } else if (matchKeyword("merge")) {
             data = new Data.Merge(parseExpr());
         } else if (matchKeyword("patch")) {
@@ -873,7 +877,7 @@ public final class Parser {
             pos++;
         }
         Expr target = parseTarget();
-        consumeAlias();
+        dropQualifier(consumeAlias(), target);
         Expr cond = null;
         if (matchKeyword("where")) {
             cond = parseExpr();
@@ -894,7 +898,103 @@ public final class Parser {
         return parseSelectBody();
     }
 
+    /**
+     * Os apelidos de FROM e JOIN valem só como qualificador: o SELECT é lido, os {@code apelido.} saem dos tokens e
+     * ele é lido de novo. O nome da coluna continua o que foi escrito.
+     */
     private Statement parseSelectBody() {
+        int start = pos;
+        Map<String, Expr> aliases = new LinkedHashMap<>();
+        Statement.Select first = parseSelectOnce(aliases);
+        boolean joined = !first.joins().isEmpty();
+        if (aliases.isEmpty() || !resolveAliases(start, pos, aliases, joined)) {
+            return first;
+        }
+        pos = start;
+        Statement.Select second = parseSelectOnce(new LinkedHashMap<>());
+        List<Expr> fields = new ArrayList<>(second.fields());
+        for (int i = 0; i < fields.size(); i++) {
+            String written = dottedName(first.fields().get(i));
+            if (written != null && !first.fields().get(i).equals(fields.get(i))) {
+                fields.set(i, new Expr.Alias(fields.get(i), written));
+            }
+        }
+        return new Statement.Select(fields, second.valueOnly(), second.only(), second.from(), second.cond(),
+            second.orders(), second.group(), second.limit(), second.start(), second.fetch(), second.joins(),
+            second.timeTravel(), second.having(), second.groupAll());
+    }
+
+    private static String dottedName(Expr field) {
+        if (!(field instanceof Expr.Idiom idiom) || !(idiom.base() instanceof Expr.Ident base)) {
+            return null;
+        }
+        StringBuilder name = new StringBuilder(base.name());
+        for (Part part : idiom.parts()) {
+            if (!(part instanceof Part.Field f)) {
+                return null;
+            }
+            name.append('.').append(f.name());
+        }
+        return name.toString();
+    }
+
+    private static String tableNameOf(Expr target) {
+        return switch (target) {
+            case Expr.Ident id -> id.name();
+            case Expr.Qualified q -> q.table();
+            case Expr.RecordId r -> tableNameOf(r.table());
+            case null, default -> null;
+        };
+    }
+
+    private void noteAlias(Map<String, Expr> aliases, String alias, Expr source) {
+        if (alias != null && !alias.equals(tableNameOf(source))) {
+            aliases.put(alias, source);
+        }
+    }
+
+    /** UPDATE e DELETE: tira o {@code apelido.} do restante do comando, que ainda não foi lido. */
+    private void dropQualifier(String alias, Expr target) {
+        if (alias == null || alias.equals(tableNameOf(target))) {
+            return;
+        }
+        int end = pos;
+        for (int depth = 0; end < tokens.size(); end++) {
+            TokenType type = tokens.get(end).type();
+            if (type == TokenType.LPAREN) {
+                depth++;
+            } else if (type == TokenType.RPAREN && depth-- == 0 || type == TokenType.SEMI && depth == 0) {
+                break;
+            }
+        }
+        resolveAliases(pos, end, Map.of(alias, target), false);
+    }
+
+    /**
+     * {@code apelido.campo} vira {@code campo}; num JOIN, cujas linhas têm colunas {@code tabela.campo}, vira
+     * {@code tabela.campo}.
+     */
+    private boolean resolveAliases(int start, int end, Map<String, Expr> aliases, boolean joined) {
+        boolean changed = false;
+        for (int i = Math.min(end, tokens.size() - 1) - 1; i >= start; i--) {
+            Token token = tokens.get(i);
+            if (!token.is(IDENT) || !aliases.containsKey(token.text()) || !tokens.get(i + 1).is(DOT)
+                || i > 0 && tokens.get(i - 1).is(DOT)) {
+                continue;
+            }
+            String table = tableNameOf(aliases.get(token.text()));
+            if (joined && table != null) {
+                tokens.set(i, new Token(IDENT, table, token.start(), token.end(), token.literal()));
+            } else {
+                tokens.remove(i + 1);
+                tokens.remove(i);
+            }
+            changed = true;
+        }
+        return changed;
+    }
+
+    private Statement.Select parseSelectOnce(Map<String, Expr> aliases) {
         boolean valueOnly = matchKeyword("value");
         List<Expr> fields = new ArrayList<>();
         while (true) {
@@ -923,7 +1023,7 @@ public final class Parser {
             }
             // type::record(tabela, chave) também é uma origem
             from = atWord("type") && peek(1).is(COLON_COLON) ? parsePrimary() : parseTarget();
-            consumeAlias();
+            noteAlias(aliases, consumeAlias(), from);
         } else if (valueOnly) {
             from = null;
         } else {
@@ -933,7 +1033,7 @@ public final class Parser {
         List<Join> joins = new ArrayList<>();
         while (matchKeyword("join")) {
             Expr source = parseTarget();
-            consumeAlias();
+            noteAlias(aliases, consumeAlias(), source);
             expectKeyword("on");
             Expr on = parseExpr();
             if (!(on instanceof Expr.Binary bin) || bin.op() != Expr.BinaryOp.EQ) {
@@ -1156,26 +1256,6 @@ public final class Parser {
             return text;
         }
         return null;
-    }
-
-    /** Em {@code UPDATE t apelido SET apelido.campo = ...} o apelido só qualifica a coluna: sai do caminho. */
-    private static List<Assignment> withoutQualifier(List<Assignment> assignments, String alias) {
-        if (alias == null) {
-            return assignments;
-        }
-        List<Assignment> out = new ArrayList<>(assignments.size());
-        for (Assignment assignment : assignments) {
-            if (assignment.path() instanceof Expr.Idiom idiom && idiom.base() instanceof Expr.Ident base
-                && base.name().equals(alias) && idiom.parts().get(0) instanceof Part.Field first) {
-                List<Part> rest = idiom.parts().subList(1, idiom.parts().size());
-                Expr column = new Expr.Ident(first.name());
-                out.add(new Assignment(rest.isEmpty() ? column : new Expr.Idiom(column, List.copyOf(rest)),
-                    assignment.value()));
-            } else {
-                out.add(assignment);
-            }
-        }
-        return out;
     }
 
     private Statement parseDefine() {
