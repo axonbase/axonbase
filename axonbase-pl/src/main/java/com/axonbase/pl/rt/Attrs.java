@@ -15,6 +15,11 @@ public final class Attrs {
 
     /** Tabela de metodos do tipo do objeto, ou null. */
     public static Method method(Object o, String name) {
+        if (o instanceof AxonValue.RecordId && !name.equals("table") && !name.equals("key")) {
+            // os métodos de texto valem sobre o texto da ligação
+            Method text = StrMethods.T.get(name);
+            return text == null ? null : (f, x, a, kw) -> text.call(f, Links.text(x), a, kw);
+        }
         Map<String, Method> t;
         if (o instanceof String) {
             t = StrMethods.T;

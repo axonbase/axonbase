@@ -83,7 +83,7 @@ final class Json {
         } else if (o instanceof Double d) {
             sb.append(Double.isNaN(d) ? "NaN" : Double.isInfinite(d) ? (d > 0 ? "Infinity" : "-Infinity")
                     : Repr.floatRepr(d));
-        } else if (o instanceof String s) {
+        } else if (Links.text(o) instanceof String s) {
             quote(sb, s, ascii);
         } else if (o instanceof PyList || o instanceof PyTuple) {
             List<Object> items = o instanceof PyList l ? l.a : java.util.Arrays.asList(((PyTuple) o).a);
@@ -110,7 +110,7 @@ final class Json {
             List<String> keys = new ArrayList<>();
             for (Map.Entry<Object, Object> e : es) {
                 Object k = e.getKey();
-                if (k instanceof String s) {
+                if (Links.text(k) instanceof String s) {
                     keys.add(s);
                 } else if (k instanceof Long || k instanceof Boolean || k instanceof NoneType || k instanceof Double) {
                     keys.add(k instanceof Boolean b ? (b ? "true" : "false") : k instanceof NoneType ? "null" : Repr.str(k));

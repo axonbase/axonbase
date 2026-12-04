@@ -8,7 +8,7 @@ public final class PySet {
     public final boolean frozen;
 
     public PySet(boolean frozen) {
-        this.s = new LinkedHashSet<>();
+        this.s = new Links.KeySet();
         this.frozen = frozen;
     }
 

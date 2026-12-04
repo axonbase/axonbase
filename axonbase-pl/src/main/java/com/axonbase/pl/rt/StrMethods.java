@@ -247,7 +247,7 @@ public final class StrMethods {
             StringBuilder sb = new StringBuilder();
             String sep = s(x);
             for (int i = 0; i < items.size(); i++) {
-                if (!(items.get(i) instanceof String it)) {
+                if (!(Links.text(items.get(i)) instanceof String it)) {
                     throw Errors.type("item " + i + " da sequencia: era esperado str, mas recebeu '"
                             + Types.nomeDe(items.get(i)) + "'");
                 }

@@ -15,7 +15,7 @@ public final class Args {
     }
 
     public static String str(Object o, String fn) {
-        if (o instanceof String s) {
+        if (Links.text(o) instanceof String s) {
             return s;
         }
         throw Errors.type(fn + "(): era esperado str, mas recebeu '" + Types.nomeDe(o) + "'");
