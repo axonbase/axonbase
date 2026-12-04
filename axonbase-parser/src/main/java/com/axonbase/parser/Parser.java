@@ -915,7 +915,14 @@ public final class Parser {
         Expr from;
         boolean hasFrom = matchKeyword("from");
         if (hasFrom) {
-            from = parseTarget();
+            // FROM ONLY alvo; "FROM only" continua lendo a tabela chamada only
+            if (atWord("only") && targetFollows() && java.util.stream.Stream.of("order", "group", "limit", "start",
+                    "fetch", "join", "at", "before", "having", "only").noneMatch(clause -> peekIsWord(1, clause))) {
+                pos++;
+                only = true;
+            }
+            // type::record(tabela, chave) também é uma origem
+            from = atWord("type") && peek(1).is(COLON_COLON) ? parsePrimary() : parseTarget();
             consumeAlias();
         } else if (valueOnly) {
             from = null;
@@ -1144,7 +1151,7 @@ public final class Parser {
         String text = t.text();
         if (!"join".equals(text) && !"where".equals(text) && !"order".equals(text)
             && !"limit".equals(text) && !"start".equals(text) && !"group".equals(text)
-            && !"fetch".equals(text) && !"on".equals(text)) {
+            && !"fetch".equals(text) && !"on".equals(text) && !"having".equalsIgnoreCase(text)) {
             pos++;
             return text;
         }
@@ -2584,16 +2591,16 @@ public final class Parser {
             case GT -> new OpInfo(BinaryOp.GT, 5, false, false, false, false, 1);
             case LE -> new OpInfo(BinaryOp.LE, 5, false, false, false, false, 1);
             case GE -> new OpInfo(BinaryOp.GE, 5, false, false, false, false, 1);
-            case DOT_DOT -> new OpInfo(BinaryOp.ADD, 5, false, true, true, false, 1);
-            case DOT_DOT_EQ -> new OpInfo(BinaryOp.ADD, 5, false, true, true, false, 1);
-            case GT_DOT_DOT -> new OpInfo(BinaryOp.ADD, 5, false, true, true, true, 1);
-            case GT_DOT_DOT_EQ -> new OpInfo(BinaryOp.ADD, 5, false, true, true, true, 1);
-            case PLUS -> new OpInfo(BinaryOp.ADD, 6, false, false, false, false, 1);
-            case MINUS -> new OpInfo(BinaryOp.SUB, 6, false, false, false, false, 1);
-            case STAR -> new OpInfo(BinaryOp.MUL, 7, false, false, false, false, 1);
-            case SLASH -> new OpInfo(BinaryOp.DIV, 7, false, false, false, false, 1);
-            case PERCENT -> new OpInfo(BinaryOp.MOD, 7, false, false, false, false, 1);
-            case STAR_STAR -> new OpInfo(BinaryOp.POW, 8, true, false, false, false, 1);
+            case DOT_DOT -> new OpInfo(BinaryOp.ADD, 6, false, true, false, false, 1);
+            case DOT_DOT_EQ -> new OpInfo(BinaryOp.ADD, 6, false, true, true, false, 1);
+            case GT_DOT_DOT -> new OpInfo(BinaryOp.ADD, 6, false, true, false, true, 1);
+            case GT_DOT_DOT_EQ -> new OpInfo(BinaryOp.ADD, 6, false, true, true, true, 1);
+            case PLUS -> new OpInfo(BinaryOp.ADD, 7, false, false, false, false, 1);
+            case MINUS -> new OpInfo(BinaryOp.SUB, 7, false, false, false, false, 1);
+            case STAR -> new OpInfo(BinaryOp.MUL, 8, false, false, false, false, 1);
+            case SLASH -> new OpInfo(BinaryOp.DIV, 8, false, false, false, false, 1);
+            case PERCENT -> new OpInfo(BinaryOp.MOD, 8, false, false, false, false, 1);
+            case STAR_STAR -> new OpInfo(BinaryOp.POW, 9, true, false, false, false, 1);
             case KEYWORD -> keywordOpInfo(t);
             default -> null;
         };
@@ -2644,15 +2651,15 @@ public final class Parser {
         switch (t.type()) {
             case MINUS -> {
                 pos++;
-                return new Expr.Unary(UnaryOp.NEG, parseExpr(9));
+                return new Expr.Unary(UnaryOp.NEG, parseExpr(10));
             }
             case PLUS -> {
                 pos++;
-                return new Expr.Unary(UnaryOp.POS, parseExpr(9));
+                return new Expr.Unary(UnaryOp.POS, parseExpr(10));
             }
             case BANG -> {
                 pos++;
-                return new Expr.Unary(UnaryOp.NOT, parseExpr(9));
+                return new Expr.Unary(UnaryOp.NOT, parseExpr(10));
             }
             case ARROW, LARROW, B_ARROW -> {
                 List<Expr.Part> parts = new ArrayList<>();
@@ -2664,13 +2671,13 @@ public final class Parser {
                     pos++;
                     String type = expectTypeWord();
                     expect(TokenType.GT);
-                    return new Expr.Cast(type, parseExpr(9));
+                    return new Expr.Cast(type, parseExpr(10));
                 }
             }
             case KEYWORD -> {
                 if (t.isKeyword("not")) {
                     pos++;
-                    return new Expr.Unary(UnaryOp.NOT, parseExpr(9));
+                    return new Expr.Unary(UnaryOp.NOT, parseExpr(10));
                 }
             }
             default -> {

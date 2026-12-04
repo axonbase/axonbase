@@ -15,11 +15,13 @@ import java.util.stream.Collectors;
 /** Renderizador canônico da AxonQL, usado nos testes de round-trip. */
 public final class Render {
 
-    private static final int RANGE_PRECEDENCE = 5;
+    private static final int COMPARISON_PRECEDENCE = 5;
 
-    private static final int PREFIX_PRECEDENCE = 9;
+    private static final int RANGE_PRECEDENCE = 6;
 
-    private static final int ATOM_PRECEDENCE = 10;
+    private static final int PREFIX_PRECEDENCE = 10;
+
+    private static final int ATOM_PRECEDENCE = 11;
 
     private static final Set<String> NOT_CALLABLE = Set.of("true", "false", "null", "none", "not", "select");
 
@@ -864,7 +866,7 @@ public final class Render {
                 if (r.start() != null) {
                     sb.append(grouped(r.start(), precedence(r.start()) < RANGE_PRECEDENCE));
                 }
-                sb.append(r.skipStart() ? ">.." : r.inclusive() ? ".." : "..");
+                sb.append((r.skipStart() ? ">.." : "..") + (r.inclusive() ? "=" : ""));
                 if (r.end() != null) {
                     sb.append(grouped(r.end(), precedence(r.end()) <= RANGE_PRECEDENCE));
                 }
@@ -1149,10 +1151,10 @@ public final class Render {
             case AND -> 3;
             case EQ, EQ_EXACT, NE, ALL_EQ, ANY_EQ -> 4;
             case LT, GT, LE, GE, MATCH, CONTAIN, NOT_CONTAIN, CONTAIN_ALL, CONTAIN_ANY, CONTAIN_NONE, INSIDE,
-                 NOT_INSIDE, ALL_INSIDE, ANY_INSIDE, NONE_INSIDE, OUTSIDE, INTERSECTS -> RANGE_PRECEDENCE;
-            case ADD, SUB -> 6;
-            case MUL, DIV, MOD -> 7;
-            case POW -> 8;
+                 NOT_INSIDE, ALL_INSIDE, ANY_INSIDE, NONE_INSIDE, OUTSIDE, INTERSECTS -> COMPARISON_PRECEDENCE;
+            case ADD, SUB -> 7;
+            case MUL, DIV, MOD -> 8;
+            case POW -> 9;
         };
     }
 
