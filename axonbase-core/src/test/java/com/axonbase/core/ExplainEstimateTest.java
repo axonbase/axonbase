@@ -122,7 +122,7 @@ class ExplainEstimateTest {
     @Test
     @DisplayName("agregação pelo índice columnar conta as entradas sem montar a lista delas")
     void columnarAggregate_countsEntriesInStream() {
-        run("CREATE INDEX c_n ON TABLE c COLUMNS n COLUMNAR");
+        run("DEFINE TABLE c SCHEMALESS; CREATE INDEX c_n ON TABLE c COLUMNS n COLUMNAR");
         insert(session, "c", ROWS);
         backend.guard("test\u0000dev\u0000c\u0000", "CI|test|dev|c|");
 
@@ -152,7 +152,7 @@ class ExplainEstimateTest {
     @Test
     @DisplayName("numa transação conta o que ela escreveu e apagou, sem carregar a tabela")
     void insideTransaction_countsOwnWritesWithoutLoading() {
-        run("CREATE INDEX c_n ON TABLE c COLUMNS n COLUMNAR");
+        run("DEFINE TABLE c SCHEMALESS; CREATE INDEX c_n ON TABLE c COLUMNS n COLUMNAR");
         insert(session, "c", ROWS);
         run("BEGIN");
         run("CREATE t:100 SET n = 100");

@@ -621,7 +621,12 @@ public final class Executor {
         if (current == null) {
             return restricts(table.permissions());
         }
-        return !sameIndex(current, wanted);
+        boolean plain = plainIndex(wanted.unique(), wanted.count(), wanted.searchAnalyzer(), wanted.geo(),
+            wanted.columnar(), wanted.vectorDimension());
+        return !sameIndex(current, plain && current.columnar()
+            ? new Catalog.IndexDef(wanted.name(), wanted.columns(), false, false, null, false, true, null,
+                wanted.vectorDistance(), wanted.hnswM(), wanted.hnswEfc(), wanted.hnswEfs())
+            : wanted);
     }
 
     private static com.axonbase.common.AxonError refusedToAudited() {
@@ -4541,19 +4546,76 @@ return score;
         return new ExplainPlan(PS_SCAN, null, table);
     }
 
-    /** Igualdade `campo = literal` sobre unha columna con índice único. */
+    /** {@code coluna = valor} que um índice pode atender. */
+    private record Equality(String column, AxonValue value) {
+    }
+
+    /**
+     * Coluna de um lado e literal, id ou variável do outro. Só valores simples: para lista, objeto, data, nulo ou
+     * variável sem valor as chaves do índice não alcançam tudo o que o WHERE aceita, e a tabela é varrida.
+     */
+    private Equality indexEquality(Statement.Select sel) {
+        if (!(sel.from() instanceof Expr.Ident) || !(sel.cond() instanceof Expr.Binary eq)
+            || eq.op() != Expr.BinaryOp.EQ) {
+            return null;
+        }
+        boolean reversed = !(eq.left() instanceof Expr.Ident);
+        Expr column = reversed ? eq.right() : eq.left();
+        Expr other = reversed ? eq.left() : eq.right();
+        if (!(column instanceof Expr.Ident field) || field.name().equals("id")
+            || !(other instanceof Expr.Literal || other instanceof Expr.Param || other instanceof Expr.RecordId)) {
+            return null;
+        }
+        // variável não definida: quem decide é o WHERE
+        AxonValue value = other instanceof Expr.Param p ? parameter(p.name()) : eval(other);
+        return value != null && (value.isString() || value.isNumber() || value.isBool() || value.isRecordId())
+            ? new Equality(field.name(), value) : null;
+    }
+
+    private static boolean looksNumeric(AxonValue value) {
+        if (value.isNumber()) {
+            return true;
+        }
+        if (!value.isString()) {
+            return false;
+        }
+        try {
+            new java.math.BigDecimal(value.asString());
+            return true;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    /** A coluna declara o tipo do valor procurado, então não há a outra escrita do mesmo número. */
+    private static boolean declaresTypeOf(Catalog.TableDef def, Equality eq) {
+        Catalog.FieldDef field = def.fields().get(eq.column());
+        if (field == null || field.type() == null) {
+            return false;
+        }
+        String type = String.valueOf(field.type()).toLowerCase(java.util.Locale.ROOT);
+        return eq.value().isNumber() ? type.matches("(int|integer|bigint|float|double|decimal|number|numeric).*")
+            : type.matches("(string|text|varchar|char).*");
+    }
+
+    /** Igualdade sobre unha columna con índice único. */
     private Catalog.IndexDef uniqueIndexFor(Database db, String table, Statement.Select sel) {
-        if (table.isBlank() || !(sel.cond() instanceof Expr.Binary eq)
-            || eq.op() != Expr.BinaryOp.EQ || !(eq.left() instanceof Expr.Ident field)
-            || !(eq.right() instanceof Expr.Literal)) {
+        Equality field = table.isBlank() ? null : indexEquality(sel);
+        if (field == null) {
             return null;
         }
         Catalog.TableDef def = db.catalog().table(table);
         if (def == null) {
             return null;
         }
+        // número e texto numérico são iguais no WHERE, e a chave do UNIQUE só alcança a escrita exata: sem o tipo
+        // declarado, só o literal à direita (o que já usava o índice) continua por ele
+        boolean literalRight = sel.cond() instanceof Expr.Binary eq && eq.right() instanceof Expr.Literal;
+        if (!literalRight && looksNumeric(field.value()) && !declaresTypeOf(def, field)) {
+            return null;
+        }
         return def.indexes().values().stream().filter(Catalog.IndexDef::ready)
-            .filter(i -> i.unique() && i.columns().size() == 1 && i.columns().contains(field.name()))
+            .filter(i -> i.unique() && i.columns().size() == 1 && i.columns().contains(field.column()))
             .findFirst().orElse(null);
     }
 
@@ -4720,12 +4782,9 @@ return score;
     }
 
     private List<Document> loadUniqueDocs(Database db, Statement.Select sel, Catalog.IndexDef index) {
-        Expr.Binary eq = (Expr.Binary) sel.cond();
-        String field = eq.left() instanceof Expr.Ident id ? id.name() : "";
-        AxonValue value = eval(eq.right());
-        if (value == null || value.isNull() || value.isNone()) {
-            return List.of();
-        }
+        Equality eq = indexEquality(sel);
+        String field = eq.column();
+        AxonValue value = eq.value();
         String table = tableName(sel.from());
         // a entrada pode ter saído do texto ou da ligação: procura todas as formas do valor
         Set<String> rowKeys = new LinkedHashSet<>();
@@ -5430,7 +5489,10 @@ return score;
             }
         }
         Catalog.IndexDef current = def == null ? null : def.indexes().get(di.name());
-        if (current != null && !sameIndex(current, indexOf(di))) {
+        boolean upgrade = current != null && current.columns().equals(di.columns())
+            && plainIndex(current.unique(), current.count(), current.searchAnalyzer(), current.geo(),
+                current.columnar(), current.vectorDimension());
+        if (current != null && !upgrade && !sameIndex(current, indexOf(withEntries(di)))) {
             throw errorStmt(Messages.get("stmt_index_exists", di.name(), di.table()));
         }
         return runDefineIndex(di);
@@ -5488,7 +5550,27 @@ return score;
             && current.hnswEfs() == wanted.hnswEfs();
     }
 
-    private AxonValue runDefineIndex(DefineIndex di) {
+    /** Um índice sem opção nenhuma. */
+    private static boolean plainIndex(boolean unique, boolean count, String analyzer, boolean geo, boolean columnar,
+                                      Integer dimension) {
+        return !unique && !count && analyzer == null && !geo && !columnar && dimension == null;
+    }
+
+    /**
+     * O índice simples mantém as mesmas entradas do COLUMNAR, que atendem a igualdade, e é gravado como tal: uma
+     * versão anterior do motor que leia a definição continua mantendo as entradas. Na releitura nada muda: o índice
+     * simples criado antes não tem entradas até ser criado de novo.
+     */
+    private static DefineIndex withEntries(DefineIndex di) {
+        if (!plainIndex(di.unique(), di.count(), di.searchAnalyzer(), di.geo(), di.columnar(), di.vectorDimension())) {
+            return di;
+        }
+        return new DefineIndex(di.name(), di.table(), di.columns(), false, false, null, false, true, null,
+            di.vectorDistance(), di.m(), di.efConstruction(), di.efSearch());
+    }
+
+    private AxonValue runDefineIndex(DefineIndex written) {
+        DefineIndex di = ds.isReplaying() ? written : withEntries(written);
         Database db = db();
         Catalog.TableDef def = ensureTable(db, di.table());
         // no replay a definição já foi aceita: recusá-la agora impediria a base de abrir
@@ -5570,6 +5652,11 @@ return score;
                 purgeIndexEntries(db, di.table(), previous);
             }
             records(db).put(marker, new byte[]{1});
+            if (di != written) {
+                records(db).put(equalityOnlyKey(db, di.table(), di.name()), new byte[]{1});
+            } else {
+                records(db).delete(equalityOnlyKey(db, di.table(), di.name()));
+            }
             newIndex.markBuilding();
             def.indexes().put(di.name(), newIndex);
             bumpIndexEpoch(db);
@@ -5602,6 +5689,11 @@ return score;
         if (session.inTransaction() && session.txIndexEpoch() == now - 1) {
             session.txIndexEpoch(now);
         }
+    }
+
+    /** Marca o índice escrito sem opção: entradas como as do COLUMNAR, sem responder agregações. */
+    private static String equalityOnlyKey(Database db, String table, String index) {
+        return "IXEQ|" + db.ns() + "|" + db.db() + "|" + table + "|" + index;
     }
 
     private static String buildMarkerKey(Database db, String table, String index) {
@@ -5755,7 +5847,8 @@ return score;
             return false;
         }
         inBatch(db, () -> {
-            if (index.columnar()) {
+            // sem a chave de pronto as agregações leem os registros: o índice simples só atende a igualdade
+            if (index.columnar() && records(db).get(equalityOnlyKey(db, table, index.name())).isEmpty()) {
                 records(db).put(com.axonbase.core.storage.ColumnarIndex.readyKey(db.ns(), db.db(), table, index.name()),
                     new byte[]{1});
             }
@@ -9247,11 +9340,11 @@ return score;
         if (table.isBlank()) return null;
         Catalog.TableDef def = db.catalog().table(table);
         if (def == null) return null;
+        Equality eq = indexEquality(sel);
+        if (eq == null) return null;
         for (Catalog.IndexDef idx : def.indexes().values()) {
             // em construção, o índice só tem parte das linhas
-            if (!idx.columnar() || !idx.ready()) continue;
-            if (sel.cond() instanceof Expr.Binary eq && eq.op() == Expr.BinaryOp.EQ
-                && eq.left() instanceof Expr.Ident && idx.columns().contains(((Expr.Ident) eq.left()).name())) {
+            if (idx.columnar() && idx.ready() && idx.columns().contains(eq.column())) {
                 return idx;
             }
         }
@@ -9414,12 +9507,16 @@ return score;
         Catalog.IndexDef index = columnarIndexFor(db, table, sel);
         if (index == null) return fallback.get();
 
-        if (sel.cond() instanceof Expr.Binary eq && eq.op() == Expr.BinaryOp.EQ
-            && eq.left() instanceof Expr.Ident field
-            && index.columns().contains(field.name())
-            && eq.right() instanceof Expr.Literal lit) {
-            String col = field.name();
-            AxonValue value = lit.value();
+        Equality eq = indexEquality(sel);
+        if (eq != null && index.columns().contains(eq.column())) {
+            String col = eq.column();
+            AxonValue value = eq.value();
+            List<String> starts = com.axonbase.core.storage.ColumnarIndex.equalityPrefixes(
+                db.ns(), db.db(), table, index.name(), col, value);
+            // com mais de um começo de chave (número e texto numérico) a ordem das entradas não é a da tabela:
+            // parar cedo daria outras linhas no LIMIT
+            Window early = starts.size() > 1 ? null : window;
+            Set<String> seen = new java.util.HashSet<>();
             List<Document> docs = new ArrayList<>();
             boolean[] found = {false};
             boolean[] unreadable = {false};
@@ -9437,23 +9534,23 @@ return score;
                 if (com.axonbase.core.storage.ColumnarIndex.certainlyDiffers(entry.value(), value)) {
                     return true;
                 }
-                Document doc = loadDoc(db, new RecordId(table, parseKey(entry.rowKey())));
+                Document doc = seen.add(entry.rowKey())
+                    ? loadDoc(db, new RecordId(table, parseKey(entry.rowKey()))) : null;
                 if (doc == null) {
                     return true;
                 }
                 found[0] = true;
-                if (window == null) {
+                if (early == null) {
                     docs.add(doc);
                     return true;
                 }
-                if (window.accepts().test(doc)) {
+                if (early.accepts().test(doc)) {
                     docs.add(doc);
                 }
-                full[0] = docs.size() >= window.wanted();
+                full[0] = docs.size() >= early.wanted();
                 return !full[0];
             };
-            for (String start : com.axonbase.core.storage.ColumnarIndex.equalityPrefixes(
-                    db.ns(), db.db(), table, index.name(), col, value)) {
+            for (String start : starts) {
                 records(db).scanEntries(start, visit);
                 if (full[0] || unreadable[0]) {
                     break;
@@ -9461,7 +9558,12 @@ return score;
             }
             // vale a varredura quando nenhuma linha tem o valor no índice ou há entrada sem conteúdo (índice criado
             // antes da 0.7.0); linhas que o WHERE descarta valem como resposta vazia
-            return unreadable[0] || !found[0] ? fallback.get() : docs;
+            if (unreadable[0] || !found[0]) {
+                return fallback.get();
+            }
+            // a mesma ordem da varredura
+            docs.sort(Comparator.comparing(d -> d.id().storageKey(db.ns(), db.db())));
+            return docs;
         }
 
         return fallback.get();
