@@ -194,7 +194,7 @@ public final class RpcDispatcher {
             + esc(address == null ? "" : address) + "\"}}";
     }
 
-    private static String outcomeUnknownError(AxonValue id, String detail) {
+    static String outcomeUnknownError(AxonValue id, String detail) {
         return "{\"id\":" + idJson(id) + ",\"error\":{\"code\":" + OUTCOME_UNKNOWN + ",\"message\":\""
             + esc(detail) + "\",\"kind\":\"OUTCOME_UNKNOWN\"}}";
     }

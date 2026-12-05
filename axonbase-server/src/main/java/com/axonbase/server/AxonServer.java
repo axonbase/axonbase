@@ -1358,18 +1358,24 @@ public final class AxonServer {
                 "http", req.getRemoteAddr(), null, s);
             run.handle().requestWorkload(req.getHeader("Axon-Workload"));
             if (config.queryTimeout() > 0) {
-                Future<AxonValue> future = queryExecutor.submit(() -> executeTracked(run, body, s));
-                try {
-                    result = future.get(config.queryTimeout(), TimeUnit.MILLISECONDS);
-                } catch (TimeoutException e) {
-                    // O sinal faz a consulta parar de verdade no próximo acesso ao armazenamento (só o interrupt não bastava).
-                    run.handle().cancel("timeout");
-                    future.cancel(true);
-                    error = Messages.get("query_timeout");
-                } catch (Exception e) {
-                    failure = e.getCause();
-                    error = e.getCause() instanceof RuntimeException re ? re.getMessage() : e.getMessage();
-                    outcomeUnknown = e.getCause() instanceof com.axonbase.core.cluster.CommitOutcomeUnknownException;
+                Deadline.Result<AxonValue> done = Deadline.run(queryExecutor, config.queryTimeout(), ds, s,
+                    () -> run.handle().cancel("timeout"), () -> executeTracked(run, body, s));
+                switch (done.outcome()) {
+                    case COMPLETED -> {
+                        result = done.value();
+                        failure = done.failure();
+                        if (failure != null) {
+                            error = failure.getMessage();
+                            outcomeUnknown = failure instanceof com.axonbase.core.cluster.CommitOutcomeUnknownException;
+                        }
+                    }
+                    case TIMED_OUT -> error = Messages.get("query_timeout");
+                    case PARTIAL -> error = Messages.get("query_timeout_partial");
+                    case UNKNOWN -> {
+                        error = new com.axonbase.core.cluster.CommitOutcomeUnknownException(outcomeGroup(),
+                            done.failure()).getMessage();
+                        outcomeUnknown = true;
+                    }
                 }
             } else {
                 try {
@@ -1574,6 +1580,10 @@ public final class AxonServer {
         }
     }
 
+    private static String rpcFailure(int code, String message) {
+        return "{\"id\":null,\"error\":{\"code\":" + code + ",\"message\":\"" + esc(message) + "\"}}";
+    }
+
     private final class RpcServlet extends HttpServlet {
         final RpcDispatcher dispatcher;
 
@@ -1592,16 +1602,18 @@ public final class AxonServer {
             String body = readBody(req);
             String respBody;
             if (config.queryTimeout() > 0) {
-                Future<String> future = queryExecutor.submit(() -> dispatcher.dispatch(body, s));
-                try {
-                    respBody = future.get(config.queryTimeout(), TimeUnit.MILLISECONDS);
-                } catch (TimeoutException e) {
-                    activity.cancelOwner(s, "timeout");
-                    future.cancel(true);
-                    respBody = "{\"id\":null,\"error\":{\"code\":-32028,\"message\":\"" + esc(Messages.get("query_timeout")) + "\"}}";
-                } catch (Exception e) {
-                    respBody = "{\"id\":null,\"error\":{\"code\":-32003,\"message\":\"" + esc(Messages.get("rpc_internal_error", e.getMessage())) + "\"}}";
-                }
+                Deadline.Result<String> done = Deadline.run(queryExecutor, config.queryTimeout(), ds, s,
+                    () -> activity.cancelOwner(s, "timeout"), () -> dispatcher.dispatch(body, s));
+                respBody = switch (done.outcome()) {
+                    case COMPLETED -> done.failure() == null ? done.value()
+                        : "{\"id\":null,\"error\":{\"code\":-32003,\"message\":\""
+                            + esc(Messages.get("rpc_internal_error", done.failure().getMessage())) + "\"}}";
+                    case TIMED_OUT -> rpcFailure(-32028, Messages.get("query_timeout"));
+                    case PARTIAL -> rpcFailure(-32028, Messages.get("query_timeout_partial"));
+                    case UNKNOWN -> RpcDispatcher.outcomeUnknownError(null,
+                        new com.axonbase.core.cluster.CommitOutcomeUnknownException(outcomeGroup(), done.failure())
+                            .getMessage());
+                };
             } else {
                 respBody = dispatcher.dispatch(body, s);
             }

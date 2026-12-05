@@ -364,6 +364,17 @@ public final class Transaction implements KvBackend {
     public void flush() {
     }
 
+    private volatile boolean doomed;
+
+    /** Marca a transação como impossível de confirmar: parte dela pertence a um comando que respondeu erro. */
+    public void doom() {
+        doomed = true;
+    }
+
+    public boolean doomed() {
+        return doomed;
+    }
+
     /** Aplica o staged ó backend base e pecha a transacción. */
     public void commit() {
         ensureOpen();

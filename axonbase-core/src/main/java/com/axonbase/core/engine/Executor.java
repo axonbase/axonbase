@@ -287,11 +287,18 @@ public final class Executor {
         } catch (RuntimeException noDatabase) {
             return runStatementUnbatched(s);
         }
-        if (!(direct instanceof com.axonbase.core.storage.RocksDbBackend rocks)) {
-            return runStatementUnbatched(s);
+        // o armazenamento em memória também grava em lote: um comando interrompido não deixa linhas pela metade
+        if (!(direct instanceof com.axonbase.core.storage.RocksDbBackend
+            || direct instanceof com.axonbase.core.storage.MemoryBackend)) {
+            try (var writing = QueryContext.committing()) {
+                AxonValue result = runStatementUnbatched(s);
+                writing.done();
+                return result;
+            }
         }
+        var versioned = (com.axonbase.core.storage.VersionedKvBackend) direct;
         for (int attempt = 1; ; attempt++) {
-            com.axonbase.core.storage.StatementBatch mine = new com.axonbase.core.storage.StatementBatch(rocks);
+            com.axonbase.core.storage.StatementBatch mine = new com.axonbase.core.storage.StatementBatch(versioned);
             batch = mine;
             batchSagaUndo.clear();
             long outbound = ExternalCalls.count();
@@ -307,7 +314,7 @@ public final class Executor {
                     throw notWritten;
                 }
                 batch = null;
-                mine.commit();
+                commitBatch(mine);
                 batchSagaUndo.clear();
                 return result;
             } catch (com.axonbase.core.storage.VersionConflictException conflict) {
@@ -336,7 +343,26 @@ public final class Executor {
     private void discardBatchSagaSteps() {
         List<Runnable> undo = List.copyOf(batchSagaUndo);
         batchSagaUndo.clear();
-        undo.forEach(Runnable::run);
+        try (var cleaning = QueryContext.cleanup()) {
+            undo.forEach(Runnable::run);
+        }
+    }
+
+    /** Grava o lote. Com o prazo já estourado, nada é gravado e os passos de SAGA do lote saem. */
+    private void commitBatch(com.axonbase.core.storage.StatementBatch mine) {
+        if (mine.pending() == 0) {
+            mine.commit();
+            return;
+        }
+        try (var writing = QueryContext.committing()) {
+            mine.commit();
+            writing.done();
+        } catch (com.axonbase.common.AxonError cancelled) {
+            if (cancelled.code() == QueryContext.CANCELLED) {
+                discardBatchSagaSteps();
+            }
+            throw cancelled;
+        }
     }
 
     /** Registra o passo de uma escrita local. Ele sai junto se o lote ou a transação da escrita for descartado. */
@@ -681,8 +707,22 @@ public final class Executor {
 
     private AxonValue runStatement(Statement s) {
         checkReturn(s);
+        Transaction open = session.tx();
+        boolean inTransaction = open != null && open.isOpen();
+        if (inTransaction && (batchable(s) || writesDirectly(s))) {
+            QueryContext.wroteInTransaction();
+        }
         if (!batchable(s)) {
-            return runStatementUnbatched(s);
+            // dentro de transação nada fica durável antes do commit, que tem o próprio ponto sem volta
+            if (inTransaction || !writesDirectly(s)) {
+                return runStatementUnbatched(s);
+            }
+            // gravam em vários passos: o cancelamento só vale antes de começar
+            try (var writing = QueryContext.committing()) {
+                AxonValue result = runStatementUnbatched(s);
+                writing.done();
+                return result;
+            }
         }
         // a escrita segura o lado de leitura: um bloco da construção de índice nunca vê um statement pela metade
         Database locked = session.namespace() == null || session.database() == null ? null
@@ -697,6 +737,20 @@ public final class Executor {
         } finally {
             read.unlock();
         }
+    }
+
+    /**
+     * Comandos que gravam fora de um lote (esquema, identidades, SAGA). Ficam de fora os que só leem, o controle de
+     * transação, os blocos (cada comando de dentro tem o próprio ponto) e os longos que gravam por partes
+     * (REEMBED, programas AxonPL).
+     */
+    private static boolean writesDirectly(Statement s) {
+        return !(batchable(s) || Datastore.isReadOnly(s) || s instanceof Statement.Use || s instanceof Statement.Let
+            || s instanceof Statement.Return || s instanceof Statement.IfElse || s instanceof Statement.ErrorStmt
+            || s instanceof Statement.Live || s instanceof Kill || s instanceof Statement.Begin
+            || s instanceof Statement.Commit || s instanceof Statement.Cancel || s instanceof Statement.Savepoint
+            || s instanceof Statement.Release || s instanceof Statement.RollbackTo || s instanceof Statement.Reembed
+            || s instanceof Statement.CallProgram);
     }
 
     private AxonValue runStatementUnbatched(Statement s) {
@@ -5783,7 +5837,7 @@ return score;
         try {
             work.run();
             batch = null;
-            mine.commit();
+            commitBatch(mine);
         } finally {
             batch = null;
             mine.discard();
@@ -5937,9 +5991,8 @@ return score;
             if (batchKeys.isEmpty()) {
                 return;
             }
-            for (String k : batchKeys) {
-                records(db).delete(k);
-            }
+            // um lote por bloco: uma gravação no log para as 10 mil chaves, e não uma por chave
+            inBatch(db, () -> batchKeys.forEach(k -> records(db).delete(k)));
         }
     }
 
@@ -6936,9 +6989,11 @@ return score;
             try {
                 removed = def.indexes().remove(di.name());
                 if (removed != null) {
-                    purgeIndexEntries(db, def.name(), removed);
-                    records(db).delete(buildMarkerKey(db, def.name(), removed.name()));
+                    // o marcador vale enquanto as entradas saem: uma queda no meio faz o reinício reconstruir o
+                    // índice, em vez de tê-lo como pronto com parte das entradas
+                    records(db).put(buildMarkerKey(db, def.name(), removed.name()), new byte[]{1});
                     bumpIndexEpoch(db);
+                    purgeIndexEntries(db, def.name(), removed);
                 }
             } finally {
                 write.unlock();
@@ -6947,6 +7002,7 @@ return score;
                 // o plano de controle só sabe substituir: a definição sai dele, senão o reinício a recriaria
                 ds.removeControl(session, db.ns(), db.db(), ControlCommand.Kind.INDEX,
                     def.name() + ":" + removed.name());
+                records(db).delete(buildMarkerKey(db, def.name(), removed.name()));
                 return AxonValue.nul();
             }
         }

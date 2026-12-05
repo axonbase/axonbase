@@ -58,6 +58,21 @@ Regra geral: **nada pode ser aceito e ignorado, nem falhar em silêncio**. Quand
 
 16. **`SAVEPOINT` sumia depois do `ROLLBACK TO`.** **Corrigido:** o ponto continua disponível, como no padrão SQL (Structured Query Language).
 
+17. **Escrita respondia "query timeout excedido" e ficava gravada.** **Corrigido** no `/sql`, no `/rpc` e no WebSocket. Antes de cada gravação o motor confere o prazo, num passo que exclui a desistência de quem espera a resposta:
+    - Prazo estourado antes de gravar: responde o erro de sempre e nada é gravado.
+    - Prazo estourado durante a gravação: o servidor espera o fim dela e responde o resultado, mesmo depois do prazo.
+    - Script em que um comando já foi gravado e o seguinte foi interrompido: responde que parte do script já tinha sido aplicada.
+    - Gravação que não termina em mais um prazo (no mínimo 30 s): responde desfecho desconhecido (`OUTCOME_UNKNOWN`).
+    - Comandos que gravam em vários passos (esquema, usuários, SAGA, `PARTITION`) só podem ser cancelados antes de começar. Isso vale também para o cancelamento manual pela atividade.
+    - Escrita abandonada dentro de uma transação aberta (WebSocket): a transação não pode mais ser confirmada.
+    - O armazenamento `memory` passa a gravar cada comando de escrita em um lote só, como o RocksDB.
+    - **Limites:** a escrita enviada a outro servidor por `DATABASE LINK` ou `http` não é desfeita. A definição automática de uma tabela nova por um `INSERT` interrompido pode permanecer, sem linhas. `REEMBED` e programas AxonPL gravam por partes e respondem como script. A rota interna de shards continua respondendo desfecho desconhecido para escrita.
+
+18. **`DROP INDEX` demorava e podia ficar pela metade no prazo.** A causa principal era uma gravação no log para cada entrada apagada. Agora são lotes de 10 mil: em 300 mil linhas e um índice `COLUMNAR`, no RocksDB local, o comando passou de 14 a 21 s para 5 a 7 s, em máquina carregada (também vale para as outras limpezas de índice). Criar e apagar o mesmo índice várias vezes seguidas deixa o `DROP INDEX` mais lento (6 s, 10 s e 19 s em três rodadas).
+    - Uma vez iniciado, o `DROP INDEX` termina, e a resposta é o resultado dele.
+    - Se o processo cair no meio, o reinício reconstrói o índice.
+    - **Não mudado:** as chaves ainda são lidas e apagadas uma a uma, e o comando segura as escritas do banco de dados enquanto roda. Remover por faixa seria o próximo passo.
+
 ## Menores
 
 | Item | O que foi feito |
@@ -69,4 +84,5 @@ Regra geral: **nada pode ser aceito e ignorado, nem falhar em silêncio**. Quand
 | Leitura fantasma em transação | Não mudado: limite documentado em `docs/escala-e-durabilidade.md` |
 | Mensagem de conflito com caracteres nulos | Corrigida: a chave sai separada por `/` |
 | Transação aberta depois de `COMMIT` com conflito | Não mudado |
-| `DROP INDEX` e `DELETE` lentos com 300 mil linhas | Não investigado |
+| `DROP INDEX` lento com 300 mil linhas | Corrigido em parte (veja o item 18) |
+| `DELETE` lento com 300 mil linhas | Não investigado |
