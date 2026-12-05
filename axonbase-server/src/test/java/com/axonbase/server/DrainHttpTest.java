@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.net.BindException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -28,6 +29,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -52,10 +54,16 @@ class DrainHttpTest {
     private final Map<String, ClusterRuntime> runtimes = new LinkedHashMap<>();
     private final Map<String, AxonServer> servers = new LinkedHashMap<>();
 
+    /** Abaixo da faixa efêmera: a porta devolvida pelo sistema (0) pode ser tomada por uma conexão de saída. */
     private static int freePort() throws IOException {
-        try (ServerSocket socket = new ServerSocket(0)) {
-            return socket.getLocalPort();
+        for (int attempt = 0; attempt < 100; attempt++) {
+            try (ServerSocket socket = new ServerSocket(ThreadLocalRandom.current().nextInt(20_000, 32_000))) {
+                return socket.getLocalPort();
+            } catch (BindException taken) {
+                // tenta outra
+            }
         }
+        throw new IOException("sem portas livres na faixa 20000 a 32000");
     }
 
     @BeforeEach

@@ -64,8 +64,9 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.release>21</maven.compiler.release>
         <junit.jupiter.version>5.11.3</junit.jupiter.version>
-        <!-- vazio: roda tudo; o perfil "rapido" deixa de fora as classes marcadas com @Tag("lento") -->
-        <testes.excluidos></testes.excluidos>
+        <!-- "mvn test" roda as classes sem @Tag("lento") em paralelo e depois as lentas, uma de cada vez -->
+        <testes.forks>4</testes.forks>
+        <testes.lentos.pular>false</testes.lentos.pular>
     </properties>
 
     <dependencyManagement>
@@ -86,8 +87,28 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.4</version>
                 <configuration>
-                    <excludedGroups>${testes.excluidos}</excludedGroups>
+                    <failIfNoSpecifiedTests>false</failIfNoSpecifiedTests>
                 </configuration>
+                <executions>
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <excludedGroups>lento</excludedGroups>
+                            <forkCount>${testes.forks}</forkCount>
+                            <reuseForks>true</reuseForks>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>lentos</id>
+                        <phase>test</phase>
+                        <goals><goal>test</goal></goals>
+                        <configuration>
+                            <groups>lento</groups>
+                            <forkCount>1</forkCount>
+                            <skip>${testes.lentos.pular}</skip>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -130,7 +151,7 @@
         <profile>
             <id>rapido</id>
             <properties>
-                <testes.excluidos>lento</testes.excluidos>
+                <testes.lentos.pular>true</testes.lentos.pular>
             </properties>
         </profile>
         <profile>
