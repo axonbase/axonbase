@@ -1275,6 +1275,11 @@ public final class Parser {
      */
     private String consumeAlias() {
         Token t = peek();
+        // não há cláusula TIMEOUT; no fim do comando a palavra viraria um apelido sem efeito
+        if (atWord("timeout") && (peek(1) == null || peek(1).is(SEMI) || peek(1).is(RPAREN)
+            || peek(1).is(TokenType.EOF))) {
+            throw error(Messages.get("parser_no_timeout"));
+        }
         if (t == null || !t.is(IDENT) || atJoinKind()) return null;
         String text = t.text();
         if (!"join".equals(text) && !"where".equals(text) && !"order".equals(text)

@@ -683,13 +683,13 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
                 if (getGated(key).isPresent()) {
                     occupiedKeyRefusals.increment();
                     // sem a chave no ConflictStats: um id repetido não é disputa entre escritores
-                    throw new VersionConflictException(Messages.get("storage_version_conflict", key));
+                    throw new VersionConflictException(Messages.get("storage_version_conflict", key.replace('\u0000', '/')));
                 }
             }
             for (var expected : expectedVersions.entrySet()) {
                 long current = versionOf(expected.getKey());
                 if (current != expected.getValue()) {
-                    throw new VersionConflictException(Messages.get("storage_version_conflict", expected.getKey()), expected.getKey());
+                    throw new VersionConflictException(Messages.get("storage_version_conflict", expected.getKey().replace('\u0000', '/')), expected.getKey());
                 }
             }
             for (String prefix : readPrefixes) {

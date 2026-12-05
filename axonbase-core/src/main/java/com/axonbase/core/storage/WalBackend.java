@@ -382,7 +382,7 @@ public final class WalBackend implements VersionedKvBackend {
                                     java.util.Set<String> readPrefixes) {
         for (var expected : expectedVersions.entrySet()) {
             if (versionOf(expected.getKey()) != expected.getValue())
-                throw new VersionConflictException(Messages.get("storage_version_conflict", expected.getKey()), expected.getKey());
+                throw new VersionConflictException(Messages.get("storage_version_conflict", expected.getKey().replace('\u0000', '/')), expected.getKey());
         }
         for (String prefix : readPrefixes) {
             for (String key : keysWithPrefix(prefix)) {

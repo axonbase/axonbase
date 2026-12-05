@@ -2356,6 +2356,28 @@ public final class Executor {
         }
     }
 
+    /**
+     * FETCH de um nome que a consulta não devolve nem usa não faria nada. Com {@code *} só uma tabela com esquema
+     * permite saber que a coluna não existe.
+     */
+    private void checkFetch(Database db, Statement.Select sel) {
+        if (sel.fetch().isEmpty()) {
+            return;
+        }
+        boolean star = sel.fields().stream().anyMatch(this::isStar);
+        String text = sel.fields().stream().filter(f -> !isStar(f))
+            .map(com.axonbase.parser.Render::expr).collect(java.util.stream.Collectors.joining(", "));
+        Catalog.TableDef def = sel.from() instanceof Expr.Ident table ? db.catalog().table(table.name()) : null;
+        for (String name : sel.fetch()) {
+            boolean written = java.util.regex.Pattern.compile("(?<![\\p{L}\\p{N}_])"
+                + java.util.regex.Pattern.quote(name) + "(?![\\p{L}\\p{N}_])").matcher(text).find();
+            boolean unknown = unknownColumn(db, def, name);
+            if (!written && (!star || unknown)) {
+                throw errorStmt(Messages.get("stmt_fetch_unknown", name));
+            }
+        }
+    }
+
     private void checkWindow(Expr bound, String clause) {
         if (bound == null) {
             return;
@@ -2608,6 +2630,7 @@ public final class Executor {
                 removeDenied(docs, sel.from());
             }
         }
+        checkFetch(db, sel);
         List<OrderTerm> orders = ordersByAlias(sel);
         // Com agregação, ORDER BY e LIMIT valem para as linhas agrupadas (depois de GROUP BY e HAVING), não
         // para os documentos de origem: ordenar ou cortar antes mudaria o resultado dos agregados.
@@ -3086,6 +3109,28 @@ public final class Executor {
             }
             return !checkPermissions || allowed(doc, table, "select");
         });
+    }
+
+    /** Linhas que a varredura com LIMIT lê até completar START+LIMIT. */
+    private long rowsUntilWindowFull(Database db, Statement.Select sel) {
+        String table = ((Expr.Ident) sel.from()).name();
+        Window window = windowFor(db, sel);
+        long[] read = {0};
+        int[] accepted = {0};
+        if (window.wanted() > 0) {
+            String prefix = db.ns() + "\u0000" + db.db() + "\u0000" + table + "\u0000";
+            scanRecordEntries(records(db), prefix, raw -> {
+                Document doc = docOf(table, prefix, raw);
+                if (doc != null) {
+                    read[0]++;
+                    if (window.accepts().test(doc)) {
+                        accepted[0]++;
+                    }
+                }
+                return accepted[0] < window.wanted();
+            });
+        }
+        return read[0];
     }
 
     private List<Document> streamWindowDocs(Database db, Statement.Select sel) {
@@ -4752,6 +4797,9 @@ return score;
         Statement.Select sel = plan.via() == null ? whole : withCond(whole, plan.via());
         if (PS_COLUMNAR_AGG.equals(plan.strategy())) {
             return columnarEntryCount(db, plan);
+        }
+        if (PS_SCAN.equals(plan.strategy()) && isStreamableWindow(sel)) {
+            return rowsUntilWindowFull(db, sel);
         }
         List<Document> docs = switch (plan.strategy()) {
             case PS_UNIQUE -> loadUniqueDocs(db, sel, plan.index());
@@ -8349,7 +8397,8 @@ return score;
         return switch (d) {
             case "in" -> List.of("in");
             case "both" -> List.of("out", "in");
-            default -> List.of("out");
+            case "out", "" -> List.of("out");
+            default -> throw AxonError.internal(Messages.get("stmt_graph_direction", d));
         };
     }
 

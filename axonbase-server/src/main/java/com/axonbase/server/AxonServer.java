@@ -1313,6 +1313,18 @@ public final class AxonServer {
         }
     }
 
+    private static boolean opensLiveQuery(String body) {
+        if (!body.toLowerCase(java.util.Locale.ROOT).contains("live")) {
+            return false;
+        }
+        try {
+            return com.axonbase.parser.AxonQl.parse(body).statements().stream()
+                .anyMatch(com.axonbase.parser.ast.Statement.Live.class::isInstance);
+        } catch (RuntimeException invalid) {
+            return false; // o erro de sintaxe sai pelo caminho normal
+        }
+    }
+
     private final class SqlServlet extends HttpServlet {
         @Override
         protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -1330,6 +1342,11 @@ public final class AxonServer {
                 return;
             }
             if (classify && !mutation && refusedRead(req, resp)) {
+                return;
+            }
+            if (opensLiveQuery(body)) {
+                // o HTTP responde e fecha: não há por onde entregar os avisos
+                json(resp, 400, "{\"status\":\"ERR\",\"detail\":\"" + esc(Messages.get("live_needs_channel")) + "\"}");
                 return;
             }
             AxonValue result = null;
