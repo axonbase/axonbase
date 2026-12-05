@@ -33,7 +33,7 @@ mvn test -pl axonbase-core -am -Dtest=ComandosDasAulasTest -Daulas.gravar=true
 
 ## Suíte no GCP
 
-O GCP (Google Cloud Platform) roda a suíte em quatro máquinas descartáveis `c2d-standard-8`.
+O GCP (Google Cloud Platform) roda a suíte em quatro máquinas descartáveis `c2d-standard-8`. Quando a cota global de CPU do projeto não comporta as quatro, o roteiro usa `c2d-standard-4`.
 
 ```
 PROJECT=<projeto> scripts/suite-gcp.sh
