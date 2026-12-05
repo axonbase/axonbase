@@ -2538,13 +2538,19 @@ public final class Executor {
                 }
             }
         }
+        boolean joined = !sel.joins().isEmpty();
+        // numa junção cada linha é um objeto {tabela: registro}; aqui fica a versão com as colunas mascaradas
+        Map<Document, AxonValue> maskedRows = new java.util.IdentityHashMap<>();
         Database db = db();
-        HybridSearch hy = hybridSearch(sel);
+        HybridSearch hy = sel.joins().isEmpty() ? hybridSearch(sel) : null;
         List<Document> docs;
         GroupAggregation streamedAggregation = null;
         if (sel.from() == null) {
             // SELECT VALUE expr() — sem FROM, cria documento virtual vazio
             docs = virtualDocs(AxonValue.object(Map.of()));
+        } else if (joined) {
+            hy = null;
+            docs = joinDocs(db, sel, maskedRows);
         } else if (hy != null) {
             docs = hybridSourceDocs(db, sel, hy);
         } else {
@@ -2589,29 +2595,28 @@ public final class Executor {
             if (sel.cond() != null) {
                 docs.removeIf(doc -> !truthy(evalCond(sel.cond(), doc)));
             }
-            applyDataRulesFilter(docs);
+            // na junção, regras e permissões já filtraram cada tabela
+            if (!joined) {
+                applyDataRulesFilter(docs);
+            }
             if (hy == null) {
                 // a busca híbrida já pontuou os documentos
                 applySearchScores(sel, docs);
             }
-            if (sel.from() != null) {
+            if (sel.from() != null && !joined) {
                 removeDenied(docs, sel.from());
             }
-        }
-        boolean joined = !sel.joins().isEmpty();
-        if (joined) {
-            docs = joinDocs(db, sel, docs);
         }
         List<OrderTerm> orders = ordersByAlias(sel);
         // Com agregação, ORDER BY e LIMIT valem para as linhas agrupadas (depois de GROUP BY e HAVING), não
         // para os documentos de origem: ordenar ou cortar antes mudaria o resultado dos agregados.
-        boolean aggregating = !joined && (sel.grouped() || sel.fields().stream().anyMatch(GroupAggregation::containsAggregate)
-            || sel.having() != null);
+        boolean aggregating = sel.grouped() || sel.fields().stream().anyMatch(GroupAggregation::containsAggregate)
+            || sel.having() != null;
         if (hy != null && orders.isEmpty()) {
             docs.sort((a, b) -> Double.compare(b.searchScore(), a.searchScore()));
         } else if (!orders.isEmpty() && !aggregating) {
             Comparator<Document> cmp = orderComparator(orders);
-            int keep = !joined && sel.limit() != null ? windowEnd(sel) : -1;
+            int keep = sel.limit() != null ? windowEnd(sel) : -1;
             if (keep >= 0 && keep < docs.size()) {
                 // ORDER BY ... LIMIT n: só as START+LIMIT primeiras linhas importam, então um heap de n em vez de ordenar tudo
                 docs = topKOf(docs, cmp, keep);
@@ -2636,9 +2641,12 @@ public final class Executor {
             }
             GroupAggregation aggregation = streamedAggregation;
             if (aggregation == null) {
-                aggregation = new GroupAggregation(sel, groupRowEval(), this::fieldName);
+                aggregation = new GroupAggregation(joined ? withJoinNames(sel) : sel, groupRowEval(),
+                    this::fieldName);
                 for (Document d : docs) {
-                    if (masking) {
+                    if (joined && masking) {
+                        d.setCurrent(maskedRows.get(d));
+                    } else if (masking) {
                         d.setCurrent(applyDataRuleMask(d.current()));
                     }
                     aggregation.accept(d);
@@ -2657,8 +2665,8 @@ public final class Executor {
                 if (!sel.fetch().isEmpty() && !joined) {
                     fetchDocs(d, sel.fetch());
                 }
-                if (masking && !joined) {
-                    d.setCurrent(applyDataRuleMask(d.current()));
+                if (masking) {
+                    d.setCurrent(joined ? maskedRows.get(d) : applyDataRuleMask(d.current()));
                 }
                 AxonValue row = joined ? projectJoin(sel, d) : project(sel, d);
                 // FETCH também vale para colunas calculadas (->comprou->produto AS p ... FETCH p)
@@ -3198,39 +3206,114 @@ public final class Executor {
         return top.sorted();
     }
 
-    private List<Document> joinDocs(Database db, Statement.Select sel, List<Document> outer) {
-        List<Document> current = outer;
-        for (var join : sel.joins()) {
-            current = joinPair(db, current, tableName(join.source()), join, tableName(sel.from()));
-        }
-        return current;
+    /** Um lado do ON: o qualificador e o caminho dentro do registro. */
+    private record JoinSide(String qualifier, Expr path) {
     }
 
-    private List<Document> joinPair(Database db, List<Document> outer, String innerTable,
-                                    Statement.Join join, String outerTable) {
-        String outerKey = lastFieldName(join.left());
-        String innerKey = lastFieldName(join.right());
-        List<Document> inner = new ArrayList<>(dbDocs(db, join.source()));
-        applyDataRulesFilter(inner);
-        // numa política a tabela ligada é lida como ela é, como nas ligações: sem isso uma condição que cruze a própria
-        // tabela entraria em recursão
-        if (INSIDE_POLICY.get() == null) {
-            removeDenied(inner, join.source());
+    private static JoinSide joinSide(Expr side) {
+        if (side instanceof Expr.Idiom i && i.base() instanceof Expr.Ident base && !i.parts().isEmpty()
+            && i.parts().get(0) instanceof Expr.Part.Field first) {
+            Expr path = new Expr.Ident(first.name());
+            return new JoinSide(base.name(), i.parts().size() == 1 ? path
+                : new Expr.Idiom(path, i.parts().subList(1, i.parts().size())));
         }
+        return null;
+    }
+
+    /**
+     * Junção por igualdade. Cada linha é {@code {qualificador: registro}}, então WHERE, ORDER BY, GROUP BY e a
+     * projeção usam o avaliador comum sobre {@code qualificador.campo}.
+     */
+    private List<Document> joinDocs(Database db, Statement.Select sel, Map<Document, AxonValue> maskedRows) {
+        if (!sel.fetch().isEmpty()) {
+            throw errorStmt(Messages.get("stmt_join_fetch"));
+        }
+        List<String> qualifiers = new ArrayList<>();
+        String fromAlias = sel.joins().get(0).fromAlias();
+        qualifiers.add(fromAlias != null ? fromAlias : tableName(sel.from()));
         boolean masking = masksColumns();
-        List<Document> out = new ArrayList<>();
-        for (Document lo : outer) {
-            AxonValue ok = fieldValue(lo.current(), outerKey);
-            if (unspecified(ok)) {
-                continue;
+
+        List<Document> fromDocs = new ArrayList<>(sourceDocs(db, sel.from()));
+        applyDataRulesFilter(fromDocs);
+        removeDenied(fromDocs, sel.from());
+        List<Map<String, Document>> rows = new ArrayList<>();
+        for (Document d : fromDocs) {
+            rows.add(Map.of(qualifiers.get(0), d));
+        }
+
+        for (Statement.Join join : sel.joins()) {
+            if (join.kind() != null && !"left".equals(join.kind())) {
+                throw errorStmt(Messages.get("stmt_join_kind", join.kind().toUpperCase(java.util.Locale.ROOT)));
             }
-            for (Document li : inner) {
-                AxonValue ik = fieldValue(li.current(), innerKey);
-                if (!unspecified(ik) && ok.equals(ik)) {
-                    out.add(flattenJoin(outerTable, masking ? masked(lo) : lo,
-                        innerTable, masking ? masked(li) : li));
+            JoinSide a = joinSide(join.left());
+            JoinSide b = joinSide(join.right());
+            if (a == null || b == null) {
+                throw errorStmt(Messages.get("stmt_join_on"));
+            }
+            String name = join.alias() != null ? join.alias() : tableName(join.source());
+            if (name.isEmpty()) {
+                // origem sem nome de tabela (lista ou variável): o nome é o que o ON usa e ainda não existe
+                name = qualifiers.contains(a.qualifier()) ? b.qualifier() : a.qualifier();
+            }
+            if (qualifiers.contains(name)) {
+                throw errorStmt(Messages.get("stmt_join_alias", name));
+            }
+            JoinSide inner = name.equals(a.qualifier()) ? a : b;
+            JoinSide outer = inner == a ? b : a;
+            if (!name.equals(inner.qualifier()) || !qualifiers.contains(outer.qualifier())) {
+                throw errorStmt(Messages.get("stmt_join_on"));
+            }
+            qualifiers.add(name);
+
+            List<Document> innerDocs = new ArrayList<>(sourceDocs(db, join.source()));
+            applyDataRulesFilter(innerDocs);
+            // numa política a tabela ligada é lida como ela é, como nas ligações: sem isso uma condição que cruze
+            // a própria tabela entraria em recursão
+            if (INSIDE_POLICY.get() == null) {
+                removeDenied(innerDocs, join.source());
+            }
+            List<Map<String, Document>> next = new ArrayList<>();
+            for (Map<String, Document> row : rows) {
+                QueryContext.checkCancelled();
+                Document left = row.get(outer.qualifier());
+                AxonValue wanted = left == null ? AxonValue.none() : evalField(outer.path(), left);
+                boolean matched = false;
+                for (Document candidate : unspecified(wanted) ? List.<Document>of() : innerDocs) {
+                    AxonValue value = evalField(inner.path(), candidate);
+                    // a mesma igualdade do WHERE: ligação casa com id, número com texto numérico
+                    if (!unspecified(value) && equal(wanted, value)) {
+                        Map<String, Document> joined = new LinkedHashMap<>(row);
+                        joined.put(name, candidate);
+                        next.add(joined);
+                        matched = true;
+                    }
+                }
+                if (!matched && join.kind() != null) {
+                    next.add(row);
                 }
             }
+            rows = next;
+        }
+        checkJoinColumns(sel, qualifiers);
+
+        List<Document> out = new ArrayList<>(rows.size());
+        for (Map<String, Document> row : rows) {
+            Map<String, AxonValue> plain = new LinkedHashMap<>();
+            Map<String, AxonValue> masked = new LinkedHashMap<>();
+            for (String qualifier : qualifiers) {
+                Document d = row.get(qualifier);
+                if (d != null) {
+                    plain.put(qualifier, d.current());
+                    if (masking) {
+                        masked.put(qualifier, applyDataRuleMask(d.current()));
+                    }
+                }
+            }
+            Document doc = new Document(row.get(qualifiers.get(0)).id(), AxonValue.object(plain));
+            if (masking) {
+                maskedRows.put(doc, AxonValue.object(masked));
+            }
+            out.add(doc);
         }
         return out;
     }
@@ -3239,60 +3322,85 @@ public final class Executor {
         return v.isNone() || v.isNull();
     }
 
-    private List<Document> dbDocs(Database db, com.axonbase.parser.ast.Expr source) {
-        return sourceDocs(db, source);
+    /** Numa junção toda coluna diz a tabela; uma coluna solta viria nula sem aviso. */
+    private void checkJoinColumns(Statement.Select sel, List<String> qualifiers) {
+        Set<String> outputs = new java.util.HashSet<>();
+        for (Expr f : sel.fields()) {
+            if (f instanceof Expr.Alias a) {
+                outputs.add(a.name());
+            }
+        }
+        sel.fields().forEach(f -> checkJoinColumn(f, qualifiers, Set.of()));
+        checkJoinColumn(sel.cond(), qualifiers, Set.of());
+        sel.group().forEach(g -> checkJoinColumn(g, qualifiers, outputs));
+        checkJoinColumn(sel.having(), qualifiers, outputs);
+        sel.orders().forEach(o -> checkJoinColumn(o.field(), qualifiers, outputs));
     }
 
-    /** Funde as dúas orixes nun obxecto achatado coas claves prefixadas pola táboa. */
-    private Document flattenJoin(String outerTable, Document outer, String innerTable, Document inner) {
-        Map<String, AxonValue> flat = new LinkedHashMap<>();
-        if (outer.current().isObject()) {
-            outer.current().asObject().forEach((k, v) -> flat.put(outerTable + "." + k, v));
-        }
-        if (inner.current().isObject()) {
-            inner.current().asObject().forEach((k, v) -> flat.put(innerTable + "." + k, v));
-        }
-        return new Document(outer.id(), AxonValue.object(flat));
-    }
-
-    /** Nome do campo que casa no lado esquerdo/dereito do JOIN. */
-    private static String lastFieldName(Expr field) {
-        if (field instanceof Expr.Alias a) {
-            return lastFieldName(a.expr());
-        }
-        if (field instanceof Expr.Idiom i) {
-            String last = null;
-            for (Expr.Part p : i.parts()) {
-                if (p instanceof Expr.Part.Field f) {
-                    last = f.name();
+    private void checkJoinColumn(Expr e, List<String> qualifiers, Set<String> outputs) {
+        switch (e) {
+            case null -> { }
+            case Expr.Ident id -> {
+                String name = id.name();
+                if (!name.equals("*") && !outputs.contains(name) && !name.equalsIgnoreCase("now")
+                    && !name.equalsIgnoreCase("current_timestamp")) {
+                    throw errorStmt(Messages.get("stmt_join_column", name));
                 }
             }
-            return last != null ? last : "";
+            case Expr.Idiom i -> {
+                if (i.base() instanceof Expr.Ident base) {
+                    if (!qualifiers.contains(base.name()) && !outputs.contains(base.name())) {
+                        throw errorStmt(Messages.get("stmt_join_column", base.name()));
+                    }
+                } else {
+                    checkJoinColumn(i.base(), qualifiers, outputs);
+                }
+            }
+            case Expr.Alias a -> checkJoinColumn(a.expr(), qualifiers, outputs);
+            case Expr.Binary b -> {
+                checkJoinColumn(b.left(), qualifiers, outputs);
+                checkJoinColumn(b.right(), qualifiers, outputs);
+            }
+            case Expr.Unary u -> checkJoinColumn(u.operand(), qualifiers, outputs);
+            case Expr.Cast c -> checkJoinColumn(c.operand(), qualifiers, outputs);
+            case Expr.Call c -> c.args().forEach(a -> checkJoinColumn(a, qualifiers, outputs));
+            case Expr.ArrayLit a -> a.items().forEach(i -> checkJoinColumn(i, qualifiers, outputs));
+            case Expr.ObjectLit o -> o.entries().forEach(en -> checkJoinColumn(en.value(), qualifiers, outputs));
+            default -> { }
         }
-        if (field instanceof Expr.Ident id) {
-            return id.name();
-        }
-        return "";
     }
 
-    /** Proxección sobre unha fila xa achatada: as claves prefixadas están en {@code táboa.campo}. */
+    /** A coluna agrupada de uma junção sai com o nome escrito ({@code tabela.campo}), como as demais. */
+    private Statement.Select withJoinNames(Statement.Select s) {
+        List<Expr> fields = s.fields().stream()
+            .map(f -> f instanceof Expr.Idiom ? (Expr) new Expr.Alias(f, joinFieldName(f)) : f).toList();
+        return new Statement.Select(fields, s.valueOnly(), s.only(), s.from(), s.cond(), s.orders(), s.group(),
+            s.limit(), s.start(), s.fetch(), s.joins(), s.timeTravel(), s.having(), s.groupAll());
+    }
+
+    /** {@code *} numa junção: uma chave {@code tabela.campo} por coluna. */
+    private static Map<String, AxonValue> flatten(AxonValue row) {
+        Map<String, AxonValue> flat = new LinkedHashMap<>();
+        row.asObject().forEach((qualifier, record) -> {
+            if (record.isObject()) {
+                record.asObject().forEach((k, v) -> flat.put(qualifier + "." + k, v));
+            }
+        });
+        return flat;
+    }
+
     private AxonValue projectJoin(Statement.Select sel, Document doc) {
         if (sel.valueOnly() && !sel.fields().isEmpty()) {
             Expr first = sel.fields().get(0);
-            return isStar(first) ? doc.current() : joinFlatValue(first, doc);
-        }
-        if (sel.fields().size() == 1 && isStar(sel.fields().get(0))) {
-            return doc.current();
+            return isStar(first) ? AxonValue.object(flatten(doc.current())) : joinValue(first, doc);
         }
         Map<String, AxonValue> m = new LinkedHashMap<>();
         for (Expr f : sel.fields()) {
             if (isStar(f)) {
-                if (doc.current().isObject()) {
-                    m.putAll(doc.current().asObject());
-                }
+                m.putAll(flatten(doc.current()));
                 continue;
             }
-            m.put(joinFieldName(f), joinFlatValue(f, doc));
+            m.put(joinFieldName(f), joinValue(f, doc));
         }
         return AxonValue.object(m);
     }
@@ -3304,25 +3412,12 @@ public final class Executor {
         if (f instanceof Expr.Idiom i) {
             return idiomToString(i);
         }
-        if (f instanceof Expr.Ident id) {
-            return id.name();
-        }
-        return "value";
+        return fieldName(f);
     }
 
-    private AxonValue joinFlatValue(Expr f, Document doc) {
-        if (f instanceof Expr.Alias a) {
-            return joinFlatValue(a.expr(), doc);
-        }
-        if (f instanceof Expr.Idiom i && i.base() instanceof Expr.Ident base
-            && i.parts().size() == 1 && i.parts().get(0) instanceof Expr.Part.Field pf) {
-            return fieldValue(doc.current(), base.name() + "." + pf.name());
-        }
-        if (f instanceof Expr.Ident id) {
-            return doc.current().isObject() && id.name().equals("*")
-                ? doc.current() : fieldValue(doc.current(), id.name());
-        }
-        return AxonValue.nul();
+    private AxonValue joinValue(Expr f, Document doc) {
+        AxonValue value = f instanceof Expr.Alias a ? joinValue(a.expr(), doc) : evalField(f, doc);
+        return value.isNone() ? AxonValue.nul() : value;
     }
 
 /**

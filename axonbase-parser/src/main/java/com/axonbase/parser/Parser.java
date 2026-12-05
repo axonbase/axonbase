@@ -907,11 +907,15 @@ public final class Parser {
         Map<String, Expr> aliases = new LinkedHashMap<>();
         Statement.Select first = parseSelectOnce(aliases);
         boolean joined = !first.joins().isEmpty();
-        if (aliases.isEmpty() || !resolveAliases(start, pos, aliases, joined)) {
+        // a mesma tabela duas vezes: só o apelido distingue as colunas, então ele fica
+        if (joined && repeatsTable(first)) {
             return first;
         }
+        if (aliases.isEmpty() || !resolveAliases(start, pos, aliases, joined)) {
+            return withoutAliases(first);
+        }
         pos = start;
-        Statement.Select second = parseSelectOnce(new LinkedHashMap<>());
+        Statement.Select second = withoutAliases(parseSelectOnce(new LinkedHashMap<>()));
         List<Expr> fields = new ArrayList<>(second.fields());
         for (int i = 0; i < fields.size(); i++) {
             String written = dottedName(first.fields().get(i));
@@ -922,6 +926,23 @@ public final class Parser {
         return new Statement.Select(fields, second.valueOnly(), second.only(), second.from(), second.cond(),
             second.orders(), second.group(), second.limit(), second.start(), second.fetch(), second.joins(),
             second.timeTravel(), second.having(), second.groupAll());
+    }
+
+    private static boolean repeatsTable(Statement.Select select) {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        seen.add(tableNameOf(select.from()));
+        return select.joins().stream().map(join -> tableNameOf(join.source()))
+            .anyMatch(table -> table != null && !seen.add(table));
+    }
+
+    private static Statement.Select withoutAliases(Statement.Select s) {
+        if (s.joins().isEmpty()) {
+            return s;
+        }
+        List<Join> joins = s.joins().stream()
+            .map(j -> new Join(j.source(), j.left(), j.right(), j.kind(), null, null)).toList();
+        return new Statement.Select(s.fields(), s.valueOnly(), s.only(), s.from(), s.cond(), s.orders(), s.group(),
+            s.limit(), s.start(), s.fetch(), joins, s.timeTravel(), s.having(), s.groupAll());
     }
 
     private static String dottedName(Expr field) {
@@ -1013,6 +1034,7 @@ public final class Parser {
         }
         boolean only = matchKeyword("only");
         Expr from;
+        String fromAlias = null;
         boolean hasFrom = matchKeyword("from");
         if (hasFrom) {
             // FROM ONLY alvo; "FROM only" continua lendo a tabela chamada only
@@ -1023,7 +1045,8 @@ public final class Parser {
             }
             // type::record(tabela, chave) também é uma origem
             from = atWord("type") && peek(1).is(COLON_COLON) ? parsePrimary() : parseTarget();
-            noteAlias(aliases, consumeAlias(), from);
+            fromAlias = consumeAlias();
+            noteAlias(aliases, fromAlias, from);
         } else if (valueOnly) {
             from = null;
         } else {
@@ -1031,15 +1054,20 @@ public final class Parser {
         }
         Statement.TimeTravel timeTravel = parseTimeTravel();
         List<Join> joins = new ArrayList<>();
-        while (matchKeyword("join")) {
+        while (true) {
+            String kind = joinKind();
+            if (!matchKeyword("join")) {
+                break;
+            }
             Expr source = parseTarget();
-            noteAlias(aliases, consumeAlias(), source);
+            String alias = consumeAlias();
+            noteAlias(aliases, alias, source);
             expectKeyword("on");
             Expr on = parseExpr();
             if (!(on instanceof Expr.Binary bin) || bin.op() != Expr.BinaryOp.EQ) {
                 throw error(Messages.get("parser_join_expected_condition"));
             }
-            joins.add(new Join(source, bin.left(), bin.right()));
+            joins.add(new Join(source, bin.left(), bin.right(), kind, alias, joins.isEmpty() ? fromAlias : null));
         }
         // WHERE, GROUP BY|ALL, HAVING e ORDER BY podem vir em qualquer ordem (cada uma no máximo uma vez):
         // a ordem de execução é fixa (filtrar, agrupar, filtrar grupos, ordenar) e não depende da escrita.
@@ -1247,7 +1275,7 @@ public final class Parser {
      */
     private String consumeAlias() {
         Token t = peek();
-        if (t == null || !t.is(IDENT)) return null;
+        if (t == null || !t.is(IDENT) || atJoinKind()) return null;
         String text = t.text();
         if (!"join".equals(text) && !"where".equals(text) && !"order".equals(text)
             && !"limit".equals(text) && !"start".equals(text) && !"group".equals(text)
@@ -1256,6 +1284,28 @@ public final class Parser {
             return text;
         }
         return null;
+    }
+
+    /** LEFT|RIGHT|FULL [OUTER] JOIN, INNER JOIN e CROSS JOIN não são apelidos. */
+    private boolean atJoinKind() {
+        for (String word : new String[] {"left", "right", "full"}) {
+            if (atWord(word) && (peekIsWord(1, "join") || peekIsWord(1, "outer") && peekIsWord(2, "join"))) {
+                return true;
+            }
+        }
+        return (atWord("inner") || atWord("cross")) && peekIsWord(1, "join");
+    }
+
+    /** Consome o tipo escrito antes do JOIN; {@code null} é a junção interna. */
+    private String joinKind() {
+        if (!atJoinKind()) {
+            return null;
+        }
+        String word = take().text().toLowerCase(java.util.Locale.ROOT);
+        if (atWord("outer")) {
+            pos++;
+        }
+        return word.equals("inner") ? null : word;
     }
 
     private Statement parseDefine() {

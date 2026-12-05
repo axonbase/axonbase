@@ -69,7 +69,11 @@ public sealed interface Statement {
      * externa (o {@code FROM}), {@code b} a fonte enlazada. A igualdade vale sobre
      * {@code left} (=) {@code right}.
      */
-    record Join(Expr source, Expr left, Expr right) implements Statement {
+    /**
+     * {@code kind} é {@code null} (junção interna), {@code left}, {@code right} ou {@code full}. Os apelidos só ficam
+     * guardados quando a mesma tabela aparece mais de uma vez; {@code fromAlias} é o da tabela do FROM.
+     */
+    record Join(Expr source, Expr left, Expr right, String kind, String alias, String fromAlias) implements Statement {
     }
 
     /** LIVE SELECT ... DIFF: subscrição em tempo real. */
