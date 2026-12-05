@@ -2,6 +2,7 @@ package com.axonbase.core;
 
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -16,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Consultas em escala: LIMIT que para cedo, top-K, GEO com coordenadas, vizinhos mais próximos e VH sem varredura")
+@Tag("lento")
 class ScaleQueryTest {
 
     private final CountingBackend backend = new CountingBackend();

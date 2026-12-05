@@ -1,0 +1,146 @@
+> CREATE cliente:ana SET nome='Ana', email='ana@loja.com', cidade='Recife';
+[{"nome":"Ana","email":"ana@loja.com","cidade":"Recife","id":"cliente:ana"}]
+> CREATE cliente:bruno SET nome='Bruno', email='bruno@loja.com', cidade='Natal', indicado=cliente:ana;
+[{"nome":"Bruno","email":"bruno@loja.com","cidade":"Natal","indicado":"cliente:ana","id":"cliente:bruno"}]
+> CREATE cliente:carla SET nome='Carla', email='carla@loja.com', cidade='Olinda';
+[{"nome":"Carla","email":"carla@loja.com","cidade":"Olinda","id":"cliente:carla"}]
+> CREATE produto:cafe SET nome='Café', preco=18.5, categoria='bebidas', estoque=10;
+[{"nome":"Café","preco":18.5,"categoria":"bebidas","estoque":10,"id":"produto:cafe"}]
+> CREATE produto:caneca SET nome='Caneca', preco=30, categoria='casa', estoque=4;
+[{"nome":"Caneca","preco":30,"categoria":"casa","estoque":4,"id":"produto:caneca"}]
+> CREATE produto:filtro SET nome='Filtro', preco=12, categoria='bebidas', estoque=5;
+[{"nome":"Filtro","preco":12,"categoria":"bebidas","estoque":5,"id":"produto:filtro"}]
+> CREATE pedido:1 SET cliente=cliente:ana, email='ana@loja.com', total=48.5, status='novo';
+[{"cliente":"cliente:ana","email":"ana@loja.com","total":48.5,"status":"novo","id":"pedido:1"}]
+> CREATE pedido:2 SET cliente=cliente:ana, email='ana@loja.com', total=12, status='pago';
+[{"cliente":"cliente:ana","email":"ana@loja.com","total":12,"status":"pago","id":"pedido:2"}]
+> CREATE pedido:3 SET cliente=cliente:bruno, email='bruno@loja.com', total=30, status='pago';
+[{"cliente":"cliente:bruno","email":"bruno@loja.com","total":30,"status":"pago","id":"pedido:3"}]
+> SELECT * FROM cliente JOIN pedido ON cliente.email = pedido.email;
+[{"cliente.nome":"Ana","cliente.email":"ana@loja.com","cliente.cidade":"Recife","cliente.id":"cliente:ana","pedido.cliente":"cliente:ana","pedido.email":"ana@loja.com","pedido.total":48.5,"pedido.status":"novo","pedido.id":"pedido:1"},{"cliente.nome":"Ana","cliente.email":"ana@loja.com","cliente.cidade":"Recife","cliente.id":"cliente:ana","pedido.cliente":"cliente:ana","pedido.email":"ana@loja.com","pedido.total":12,"pedido.status":"pago","pedido.id":"pedido:2"},{"cliente.nome":"Bruno","cliente.email":"bruno@loja.com","cliente.cidade":"Natal","cliente.indicado":"cliente:ana","cliente.id":"cliente:bruno","pedido.cliente":"cliente:bruno","pedido.email":"bruno@loja.com","pedido.total":30,"pedido.status":"pago","pedido.id":"pedido:3"}]
+> SELECT c.nome AS nome, p.total AS total FROM cliente c JOIN pedido p ON c.email = p.email;
+[{"nome":"Ana","total":48.5},{"nome":"Ana","total":12},{"nome":"Bruno","total":30}]
+> SELECT c.nome, p.total FROM cliente c JOIN pedido p ON c.email = p.email WHERE c.nome = 'Ana';
+[{"c.nome":"Ana","p.total":48.5},{"c.nome":"Ana","p.total":12}]
+> SELECT c.nome, p.total FROM cliente c JOIN pedido p ON c.email = p.email WHERE p.status = 'pago';
+[{"c.nome":"Ana","p.total":12},{"c.nome":"Bruno","p.total":30}]
+> SELECT c.nome, p.total FROM pedido p JOIN cliente c ON p.email = c.email WHERE p.status = 'pago';
+[{"c.nome":"Ana","p.total":12},{"c.nome":"Bruno","p.total":30}]
+> SELECT c.nome AS nome, p.total AS total FROM cliente c JOIN pedido p ON c.email = p.email ORDER BY p.total;
+[{"nome":"Ana","total":12},{"nome":"Bruno","total":30},{"nome":"Ana","total":48.5}]
+> SELECT c.nome, p.total FROM cliente c JOIN pedido p ON p.email = c.email;
+[{"c.nome":"Ana","p.total":48.5},{"c.nome":"Ana","p.total":12},{"c.nome":"Bruno","p.total":30}]
+> SELECT c.nome, total FROM cliente c JOIN pedido p ON c.email = p.email;
+ERRO em consulta com JOIN escreva tabela.coluna: 'total' não identifica a tabela
+> SELECT cliente.nome, pedido.total FROM cliente LEFT JOIN pedido ON cliente.email = pedido.email;
+[{"cliente.nome":"Ana","pedido.total":48.5},{"cliente.nome":"Ana","pedido.total":12},{"cliente.nome":"Bruno","pedido.total":30},{"cliente.nome":"Carla","pedido.total":null}]
+> SELECT * FROM pedido JOIN cliente ON pedido.cliente = cliente.id;
+[{"pedido.cliente":"cliente:ana","pedido.email":"ana@loja.com","pedido.total":48.5,"pedido.status":"novo","pedido.id":"pedido:1","cliente.nome":"Ana","cliente.email":"ana@loja.com","cliente.cidade":"Recife","cliente.id":"cliente:ana"},{"pedido.cliente":"cliente:ana","pedido.email":"ana@loja.com","pedido.total":12,"pedido.status":"pago","pedido.id":"pedido:2","cliente.nome":"Ana","cliente.email":"ana@loja.com","cliente.cidade":"Recife","cliente.id":"cliente:ana"},{"pedido.cliente":"cliente:bruno","pedido.email":"bruno@loja.com","pedido.total":30,"pedido.status":"pago","pedido.id":"pedido:3","cliente.nome":"Bruno","cliente.email":"bruno@loja.com","cliente.cidade":"Natal","cliente.indicado":"cliente:ana","cliente.id":"cliente:bruno"}]
+> SELECT * FROM pedido:1;
+{"cliente":"cliente:ana","email":"ana@loja.com","total":48.5,"status":"novo","id":"pedido:1"}
+> SELECT id, total, cliente.nome FROM pedido;
+[{"id":"pedido:1","total":48.5,"cliente.nome":"Ana"},{"id":"pedido:2","total":12,"cliente.nome":"Ana"},{"id":"pedido:3","total":30,"cliente.nome":"Bruno"}]
+> SELECT id, cliente.nome AS nome, cliente.cidade AS cidade FROM pedido;
+[{"id":"pedido:1","nome":"Ana","cidade":"Recife"},{"id":"pedido:2","nome":"Ana","cidade":"Recife"},{"id":"pedido:3","nome":"Bruno","cidade":"Natal"}]
+> SELECT * FROM pedido:3 FETCH cliente;
+{"cliente":{"nome":"Bruno","email":"bruno@loja.com","cidade":"Natal","indicado":"cliente:ana","id":"cliente:bruno"},"email":"bruno@loja.com","total":30,"status":"pago","id":"pedido:3"}
+> SELECT id, total FROM pedido WHERE cliente.nome = 'Ana';
+[{"id":"pedido:1","total":48.5},{"id":"pedido:2","total":12}]
+> SELECT id, cliente.indicado.nome AS indicado_por FROM pedido:3;
+{"id":"pedido:3","indicado_por":"Ana"}
+> UPDATE cliente:carla SET favoritos=[produto:cafe, produto:filtro];
+[{"nome":"Carla","email":"carla@loja.com","cidade":"Olinda","id":"cliente:carla","favoritos":["produto:cafe","produto:filtro"]}]
+> SELECT nome, favoritos FROM cliente:carla FETCH favoritos;
+{"nome":"Carla","favoritos":[{"nome":"Café","preco":18.5,"categoria":"bebidas","estoque":10,"id":"produto:cafe"},{"nome":"Filtro","preco":12,"categoria":"bebidas","estoque":5,"id":"produto:filtro"}]}
+> CREATE pedido:4 SET cliente='cliente:ana', total=7;
+[{"cliente":"cliente:ana","total":7,"id":"pedido:4"}]
+> SELECT id, cliente.nome FROM pedido:4;
+{"id":"pedido:4","cliente.nome":null}
+> CREATE pedido:5 SET cliente=cliente:ninguem, total=1;
+[{"cliente":"cliente:ninguem","total":1,"id":"pedido:5"}]
+> SELECT id, cliente, cliente.nome FROM pedido:5;
+{"id":"pedido:5","cliente":"cliente:ninguem","cliente.nome":null}
+> SELECT * FROM pedido:5 FETCH cliente;
+{"cliente":"cliente:ninguem","total":1,"id":"pedido:5"}
+> RELATE cliente:ana->segue->cliente:bruno;
+{"in":"cliente:ana","out":"cliente:bruno"}
+> RELATE cliente:bruno->segue->cliente:carla;
+{"in":"cliente:bruno","out":"cliente:carla"}
+> RELATE cliente:bruno->segue->cliente:ana;
+{"in":"cliente:bruno","out":"cliente:ana"}
+> RELATE cliente:carla->segue->cliente:ana;
+{"in":"cliente:carla","out":"cliente:ana"}
+> RELATE cliente:ana->comprou->produto:cafe SET quantidade=2;
+{"in":"cliente:ana","out":"produto:cafe","quantidade":2}
+> SELECT ->segue->cliente AS segue FROM cliente:ana;
+{"segue":"cliente:bruno"}
+> SELECT <-segue<-cliente AS seguidores FROM cliente:ana;
+{"seguidores":["cliente:bruno","cliente:carla"]}
+> SELECT <-segue<-cliente.nome AS seguidores FROM cliente:ana;
+{"seguidores":["Bruno","Carla"]}
+> SELECT nome, ->segue->cliente AS segue FROM cliente;
+[{"nome":"Ana","segue":"cliente:bruno"},{"nome":"Bruno","segue":["cliente:ana","cliente:carla"]},{"nome":"Carla","segue":"cliente:ana"}]
+> SELECT ->comprou->produto.nome AS produtos FROM cliente:ana;
+{"produtos":"Café"}
+> SELECT ->comprou.quantidade AS quantidade FROM cliente:ana;
+{"quantidade":2}
+> SELECT ->comprou->produto AS produtos FROM cliente:ana FETCH produtos;
+{"produtos":{"nome":"Café","preco":18.5,"categoria":"bebidas","estoque":10,"id":"produto:cafe"}}
+> SELECT <->segue<->cliente AS ligados FROM cliente:carla;
+{"ligados":["cliente:ana","cliente:bruno"]}
+> SELECT * FROM segue;
+[]
+> SELECT ->segue->cliente->segue->cliente AS amigos_de_amigos FROM cliente:ana;
+{"amigos_de_amigos":["cliente:ana","cliente:carla"]}
+> SELECT ->segue->cliente->segue->cliente.nome AS nomes FROM cliente:ana;
+{"nomes":["Ana","Carla"]}
+> SELECT ->segue->cliente->segue->cliente->segue->cliente AS tres_saltos FROM cliente:ana;
+{"tres_saltos":["cliente:bruno","cliente:ana"]}
+> SELECT ->segue->cliente<-segue<-cliente AS vai_e_volta FROM cliente:ana;
+{"vai_e_volta":"cliente:ana"}
+> SELECT ->segue->cliente->comprou->produto AS produtos FROM cliente:carla;
+{"produtos":"produto:cafe"}
+> SELECT nome FROM cliente WHERE <-segue<-cliente CONTAINS cliente:bruno;
+[{"nome":"Ana"},{"nome":"Carla"}]
+> CREATE ida:1 SET de='ana', meio='bruno';
+[{"de":"ana","meio":"bruno","id":"ida:1"}]
+> CREATE volta:1 SET origem='bruno', para='carla';
+[{"origem":"bruno","para":"carla","id":"volta:1"}]
+> CREATE volta:2 SET origem='bruno', para='ana';
+[{"origem":"bruno","para":"ana","id":"volta:2"}]
+> SELECT ida.de, volta.para FROM ida JOIN volta ON ida.meio = volta.origem;
+[{"ida.de":"ana","volta.para":"carla"},{"ida.de":"ana","volta.para":"ana"}]
+> CREATE amizade:1 SET de='ana', para='bruno';
+[{"de":"ana","para":"bruno","id":"amizade:1"}]
+> CREATE amizade:2 SET de='bruno', para='carla';
+[{"de":"bruno","para":"carla","id":"amizade:2"}]
+> SELECT a.de, b.para FROM amizade a JOIN amizade b ON a.para = b.de;
+[{"a.de":"ana","b.para":"carla"}]
+> RETURN graph::path(cliente:ana, cliente:carla, 'segue', 5);
+["cliente:ana","cliente:bruno","cliente:carla"]
+> RETURN graph::trail(cliente:ana, cliente:carla, 'segue', 5);
+[{"nome":"Ana","email":"ana@loja.com","cidade":"Recife","id":"cliente:ana","segue":"cliente:bruno"},{"nome":"Bruno","email":"bruno@loja.com","cidade":"Natal","indicado":"cliente:ana","id":"cliente:bruno","segue":"cliente:carla"},{"nome":"Carla","email":"carla@loja.com","cidade":"Olinda","id":"cliente:carla","favoritos":["produto:cafe","produto:filtro"]}]
+> RETURN graph::connected(cliente:ana, cliente:carla, 'segue', 5);
+true
+> RETURN graph::connected(cliente:ana, cliente:carla, 'segue', 1);
+false
+> RETURN graph::path(cliente:ana, cliente:carla, 'segue', 1);
+[]
+> RETURN graph::path(cliente:ana, cliente:carla, 'segue', 5, 'in');
+["cliente:ana","cliente:carla"]
+> RETURN graph::path(cliente:ana, cliente:carla, null, 5, 'both');
+["cliente:ana","cliente:carla"]
+> UNRELATE cliente:ana->segue->cliente:bruno;
+[{"in":"cliente:ana","out":"cliente:bruno"}]
+> UNRELATE cliente:ana->segue->cliente:bruno;
+[]
+> RETURN graph::path(cliente:ana, cliente:carla, 'segue', 5);
+[]
+> UNRELATE cliente:bruno->segue;
+[{"in":"cliente:bruno","out":"cliente:ana"},{"in":"cliente:bruno","out":"cliente:carla"}]
+> SELECT ->segue->cliente AS segue FROM cliente:bruno;
+{"segue":[]}
+> DELETE cliente:carla;
+[]
+> SELECT <-segue<-cliente AS seguidores FROM cliente:ana;
+{"seguidores":[]}

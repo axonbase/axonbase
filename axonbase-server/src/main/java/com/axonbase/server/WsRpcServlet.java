@@ -11,12 +11,8 @@ import org.eclipse.jetty.websocket.server.JettyWebSocketServletFactory;
 
 import java.time.Duration;
 import java.time.Duration;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -228,22 +224,24 @@ public final class WsRpcServlet extends JettyWebSocketServlet {
             long startNanos = System.nanoTime();
             String response;
             if (queryTimeoutMs > 0) {
-                Future<String> future = executor.submit(() -> dispatcher.dispatch(message, session));
-                try {
-                    response = future.get(queryTimeoutMs, TimeUnit.MILLISECONDS);
-                } catch (TimeoutException e) {
-                    ActivityRegistry registry = activity;
-                    if (registry != null) {
-                        registry.cancelOwner(session, "timeout");
+                Deadline.Result<String> done = Deadline.run(executor, queryTimeoutMs, dispatcher.datastore(),
+                    session, () -> {
+                        ActivityRegistry registry = activity;
+                        if (registry != null) {
+                            registry.cancelOwner(session, "timeout");
+                        }
+                    }, () -> dispatcher.dispatch(message, session));
+                response = switch (done.outcome()) {
+                    case COMPLETED -> done.failure() == null ? done.value()
+                        : rpcError(message, Messages.get("rpc_internal_error", done.failure().getMessage()));
+                    case TIMED_OUT -> timeoutError(message, "query_timeout");
+                    case PARTIAL -> timeoutError(message, "query_timeout_partial");
+                    case UNKNOWN -> {
+                        AxonValue id = extractId(message);
+                        yield RpcDispatcher.outcomeUnknownError(id, new com.axonbase.core.cluster
+                            .CommitOutcomeUnknownException("ws", done.failure()).getMessage());
                     }
-                    future.cancel(true);
-                    response = timeoutError(message);
-                } catch (ExecutionException e) {
-                    response = rpcError(message, Messages.get("rpc_internal_error", e.getCause().getMessage()));
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    response = timeoutError(message);
-                }
+                };
             } else {
                 response = dispatcher.dispatch(message, session);
             }
@@ -260,10 +258,10 @@ public final class WsRpcServlet extends JettyWebSocketServlet {
             send(response);
         }
 
-        private String timeoutError(String message) {
+        private String timeoutError(String message, String key) {
             AxonValue id = extractId(message);
             return "{\"id\":" + (id == null ? "null" : AxonJson.write(id))
-                + ",\"error\":{\"code\":-32028,\"message\":\"" + esc(Messages.get("query_timeout")) + "\"}}";
+                + ",\"error\":{\"code\":-32028,\"message\":\"" + esc(Messages.get(key)) + "\"}}";
         }
 
         private String rpcError(String message, String detail) {

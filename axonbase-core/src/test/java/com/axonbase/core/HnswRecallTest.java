@@ -3,6 +3,7 @@ package com.axonbase.core;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.value.AxonValue;
 import com.axonbase.value.AxonJson;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -12,6 +13,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("lento")
 class HnswRecallTest {
 
     private Datastore datastore() {

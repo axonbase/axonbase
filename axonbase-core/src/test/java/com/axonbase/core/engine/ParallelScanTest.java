@@ -3,6 +3,7 @@ package com.axonbase.core.engine;
 import com.axonbase.common.AxonError;
 import com.axonbase.core.Session;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -11,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Agregação com varredura paralela: mesmo resultado da sequencial, cancelamento e tabelas pequenas")
+@Tag("lento")
 class ParallelScanTest {
 
     private static final int ROWS = ParallelScan.SEQUENTIAL_HEAD + 9_000;

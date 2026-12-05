@@ -5,6 +5,7 @@ import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.security.AuthCatalog;
 import com.axonbase.server.auth.AuthService;
 import com.axonbase.server.auth.UserStore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -14,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A credencial temporária vale para o usuário e o escopo do primeiro uso, e só por 60 segundos. */
+@Tag("lento")
 class TemporaryCredentialBindingTest {
 
     private static final String FINGERPRINT = "SHA256:certificado";

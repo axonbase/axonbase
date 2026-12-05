@@ -6,6 +6,7 @@ import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.engine.IndexBuilder;
 import com.axonbase.core.storage.KvBackend;
 import com.axonbase.core.storage.MemoryBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Passagem do índice geohash para o H3: sem resultado errado em silêncio")
+@Tag("lento")
 class GeoMigrationTest {
 
     private static final String CENTER = point(-46.65, -23.55);

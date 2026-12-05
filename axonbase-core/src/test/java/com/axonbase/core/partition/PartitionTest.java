@@ -3,6 +3,7 @@ package com.axonbase.core.partition;
 import com.axonbase.core.Session;
 import com.axonbase.core.storage.VersionConflictException;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** E4, fatia 1: partição por tempo (escrita, leitura com poda, índices, transações e remoção). */
 @DisplayName("Partição por tempo")
+@Tag("lento")
 class PartitionTest {
 
     @TempDir
@@ -284,6 +286,7 @@ class PartitionTest {
             try (TimeData db = TimeData.memory().threeDays()) {
                 assertTrue(fails(db, "CREATE INDEX onde ON TABLE events COLUMNS pos GEO").contains("onde"));
                 db.run("DEFINE ANALYZER pt LOWERCASE");
+                db.run("DEFINE TABLE other SCHEMALESS");
                 db.run("CREATE INDEX busca ON TABLE other COLUMNS txt SEARCH ANALYZER pt");
                 assertTrue(fails(db, "DEFINE PARTITION ON TABLE other FIELD at INTERVAL 1d").contains("busca"));
             }

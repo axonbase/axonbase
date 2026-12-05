@@ -5,6 +5,7 @@ import com.axonbase.core.security.AuthCatalog;
 import com.axonbase.value.AxonJson;
 import com.axonbase.value.AxonValue;
 import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -49,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Revogação no login por certificado, nas rotas HTTP e RPC. As listas de revogação vêm de um servidor HTTP local,
  * criado pelo próprio teste: nada sai da máquina.
  */
+@Tag("lento")
 class CertificateRevocationHttpsTest {
 
     private enum Rota {

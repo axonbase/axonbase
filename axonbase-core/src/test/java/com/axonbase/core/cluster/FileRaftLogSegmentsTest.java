@@ -1,5 +1,6 @@
 package com.axonbase.core.cluster;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Log Raft em segmentos")
+@Tag("lento")
 class FileRaftLogSegmentsTest {
 
     /** Segmentos pequenos, para um teste gerar vários arquivos com poucas entradas. */

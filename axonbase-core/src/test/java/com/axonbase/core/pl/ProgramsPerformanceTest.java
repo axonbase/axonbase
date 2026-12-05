@@ -5,9 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.axonbase.core.Session;
 import com.axonbase.core.engine.Datastore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** Custo de chamar função de usuário por linha e vazão de procedures. */
+@Tag("lento")
 class ProgramsPerformanceTest {
 
     private static final int ROWS = 100_000;

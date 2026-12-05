@@ -13,6 +13,7 @@ import com.axonbase.core.shard.backup.ShardJournalHooks;
 import com.axonbase.core.storage.CommitWatermark;
 import com.axonbase.core.storage.PhysicalBackups;
 import com.axonbase.core.storage.RocksDbBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -32,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Restauração de cluster: backup mais journal de vários nós")
+@Tag("lento")
 class ClusterRestoreTest {
 
     /** O backup de partida para no índice 5. */

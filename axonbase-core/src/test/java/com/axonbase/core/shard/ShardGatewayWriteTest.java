@@ -2,6 +2,7 @@ package com.axonbase.core.shard;
 
 import com.axonbase.core.hlc.HybridClock;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Shards: gateway, escrita e leitura por chave")
+@Tag("lento")
 class ShardGatewayWriteTest {
 
     @TempDir

@@ -146,14 +146,146 @@ public final class QueryContext {
         return CURRENT.get();
     }
 
+    /**
+     * O desfecho de um pedido que tem prazo. Quem espera pela resposta chama {@link #abandon()}; quem executa passa
+     * por {@link #committing()} antes de cada gravação. As duas coisas se excluem: ou o pedido é abandonado sem ter
+     * gravado nada (e não grava mais), ou quem espera fica sabendo que precisa aguardar o resultado.
+     */
+    public static final class Request {
+        private boolean abandoned;
+        private boolean refused;
+        private int effects;
+        private volatile boolean wroteInTransaction;
+
+        /** Desiste do pedido. {@code true} se nada foi gravado nem está sendo gravado. */
+        public synchronized boolean abandon() {
+            abandoned = true;
+            return effects == 0;
+        }
+
+        /** Parte foi gravada e o restante foi interrompido: nem sucesso nem "nada aconteceu". */
+        public synchronized boolean partial() {
+            return refused && effects > 0;
+        }
+
+        /** O pedido preparou escritas numa transação que já estava aberta. */
+        public boolean wroteInTransaction() {
+            return wroteInTransaction;
+        }
+
+        private synchronized boolean abandoned() {
+            return abandoned;
+        }
+
+        private synchronized void refuse() {
+            refused = true;
+        }
+
+        private synchronized boolean enter() {
+            if (abandoned) {
+                refused = true;
+                return false;
+            }
+            effects++;
+            return true;
+        }
+
+        private synchronized void failed() {
+            effects--;
+        }
+    }
+
+    private static final ThreadLocal<Request> REQUEST = new ThreadLocal<>();
+    /** Quantos trechos que não podem ser interrompidos a thread tem abertos. */
+    private static final ThreadLocal<int[]> SHIELD = ThreadLocal.withInitial(() -> new int[1]);
+
+    /** Liga o pedido à thread atual e devolve o anterior. */
+    public static Request attachRequest(Request request) {
+        Request previous = REQUEST.get();
+        if (request == null) {
+            REQUEST.remove();
+        } else {
+            REQUEST.set(request);
+        }
+        return previous;
+    }
+
+    public static void wroteInTransaction() {
+        Request request = REQUEST.get();
+        if (request != null) {
+            request.wroteInTransaction = true;
+        }
+    }
+
+    /** Um trecho em que o cancelamento não vale. Fechar sem {@link #done()} diz que nada ficou gravado. */
+    public static final class Section implements AutoCloseable {
+        private final Request counted;
+        private boolean done;
+
+        private Section(Request counted) {
+            this.counted = counted;
+            SHIELD.get()[0]++;
+        }
+
+        public void done() {
+            done = true;
+        }
+
+        @Override
+        public void close() {
+            SHIELD.get()[0]--;
+            if (counted != null && !done) {
+                counted.failed();
+            }
+        }
+    }
+
+    /**
+     * Começo de uma gravação: é a última chance de cancelar. Lança se a consulta já foi cancelada; depois disso, até
+     * o fechamento, {@link #checkCancelled} não interrompe, para a gravação não ficar pela metade.
+     */
+    public static Section committing() {
+        if (SHIELD.get()[0] > 0) {
+            return new Section(null);
+        }
+        Handle h = CURRENT.get();
+        Request request = REQUEST.get();
+        if (h != null && h.cancelled) {
+            if (request != null) {
+                request.refuse();
+            }
+            throw cancellation();
+        }
+        if (request != null && !request.enter()) {
+            throw cancellation();
+        }
+        return new Section(request);
+    }
+
+    /** Limpeza depois de uma falha: precisa terminar mesmo com a consulta cancelada. */
+    public static Section cleanup() {
+        return new Section(null);
+    }
+
+    private static AxonError cancellation() {
+        return new AxonError(CANCELLED, Messages.get("query_cancelled"));
+    }
+
     /** Lança se a consulta desta thread foi cancelada. Barata: uma leitura de ThreadLocal e de um campo volátil. */
     public static void checkCancelled() {
+        Request request = REQUEST.get();
         Handle h = CURRENT.get();
-        if (h == null) {
+        if (h == null && request == null || SHIELD.get()[0] > 0) {
             return;
         }
-        if (h.cancelled) {
-            throw new AxonError(CANCELLED, Messages.get("query_cancelled"));
+        if (request != null && request.abandoned() || h != null && h.cancelled) {
+            if (request != null) {
+                request.refuse();
+            }
+            throw cancellation();
+        }
+        if (h == null) {
+            return;
         }
         Pacer pacer = h.pacer;
         if (pacer != null) {

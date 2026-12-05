@@ -1,0 +1,38 @@
+> CREATE TABLE produto (nome string, preco decimal, categoria string, estoque int);
+null
+> CREATE produto:cafe SET nome='Café', preco=18.5, categoria='bebidas', estoque=10;
+[{"nome":"Café","preco":18.5,"categoria":"bebidas","estoque":10,"id":"produto:cafe"}]
+> CREATE EVENT historico ON TABLE produto WHEN $event = 'UPDATE' AND $after.estoque != $before.estoque THEN (CREATE movimento SET produto=$value.id, antes=$before.estoque, depois=$after.estoque, acao=$event);
+null
+> INFO FOR TABLE produto;
+{"drop":false,"events":{"historico":{"then":1,"when":"$event = \"UPDATE\" AND $after.estoque != $before.estoque"}},"fields":{"categoria":{"readonly":false,"type":"string"},"estoque":{"readonly":false,"type":"int"},"nome":{"readonly":false,"type":"string"},"preco":{"readonly":false,"type":"decimal"}},"indexes":{},"name":"produto","schema":"SCHEMAFULL"}
+> UPDATE produto:cafe SET estoque=7;
+[{"nome":"Café","preco":18.5,"categoria":"bebidas","estoque":7,"id":"produto:cafe"}]
+> UPDATE produto:cafe SET nome='Café torrado';
+[{"nome":"Café torrado","preco":18.5,"categoria":"bebidas","estoque":7,"id":"produto:cafe"}]
+> SELECT produto, antes, depois, acao FROM movimento;
+[{"produto":"produto:cafe","antes":10,"depois":7,"acao":"UPDATE"}]
+> CREATE EVENT barra ON TABLE produto WHEN $after.estoque < 0 THEN (ERROR 'estoque negativo');
+null
+> UPDATE produto:cafe SET estoque=-1;
+ERRO estoque negativo
+> SELECT estoque FROM produto:cafe;
+{"estoque":7}
+> SELECT count() FROM movimento GROUP ALL;
+[{"count":1}]
+> BEGIN; UPDATE produto:cafe SET estoque=2; CANCEL;
+null
+> SELECT count() FROM movimento GROUP ALL;
+[{"count":1}]
+> DROP EVENT historico ON TABLE produto;
+null
+> DROP EVENT historico;
+ERRO evento 'historico' não encontrado
+> UPDATE produto:cafe SET estoque=5;
+[{"nome":"Café torrado","preco":18.5,"categoria":"bebidas","estoque":5,"id":"produto:cafe"}]
+> SELECT count() FROM movimento GROUP ALL;
+[{"count":1}]
+> DROP EVENT historico;
+ERRO evento 'historico' não encontrado
+> INFO FOR TABLE produto;
+{"drop":false,"events":{"barra":{"then":1,"when":"$after.estoque < 0"}},"fields":{"categoria":{"readonly":false,"type":"string"},"estoque":{"readonly":false,"type":"int"},"nome":{"readonly":false,"type":"string"},"preco":{"readonly":false,"type":"decimal"}},"indexes":{},"name":"produto","schema":"SCHEMAFULL"}

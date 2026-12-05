@@ -66,6 +66,20 @@ class ServerTest {
     }
 
     @Test
+    @DisplayName("LIVE SELECT pelo /sql é recusado: não há canal para os avisos")
+    void liveSelectOverHttpIsRefused() throws Exception {
+        AxonServer srv = startServer();
+        try {
+            String live = post(srv.port(), "/sql", "LIVE SELECT * FROM person", "test", "dev");
+            assertTrue(live.contains("ERR") && live.contains("/rpc/ws"), live);
+            String ordinary = post(srv.port(), "/sql", "CREATE live SET a = 1", "test", "dev");
+            assertTrue(!ordinary.contains("ERR"), ordinary);
+        } finally {
+            srv.stop();
+        }
+    }
+
+    @Test
     void sqlCrud() throws Exception {
         AxonServer srv = startServer();
         try {

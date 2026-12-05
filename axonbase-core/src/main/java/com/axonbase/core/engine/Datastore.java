@@ -2134,6 +2134,10 @@ public final class Datastore {
         if (tx == null || !tx.isOpen()) {
             throw AxonError.internal(Messages.get("txn_inactive"));
         }
+        if (tx.doomed()) {
+            cancelSession(session);
+            throw AxonError.internal(Messages.get("txn_doomed_by_timeout"));
+        }
         // As condições leem o que este nó já aplicou. Em cluster, a barreira vem antes delas, para que um líder recém
         // eleito (ou uma escrita sem desfecho) não as faça conferir um estado atrasado; a mesma marca vai à
         // confirmação, e qualquer mudança entre os dois passos vira conflito.
@@ -2146,8 +2150,12 @@ public final class Datastore {
             cancelSession(session); // a transação pode ter definido partições: o catálogo volta junto
             throw changed;
         }
-        try (guards) {
+        boolean writes = tx.stagedWriteCount() > 0 || tx.stagedDeleteCount() > 0 || session.catalogChanged();
+        try (guards; var writing = writes ? QueryContext.committing() : null) {
             commitGuarded(session, tx, validated);
+            if (writing != null) {
+                writing.done();
+            }
         } catch (VersionConflictException conflict) {
             session.writesDiscarded(); // um conflito não grava nada
             throw conflict;
@@ -2259,6 +2267,14 @@ public final class Datastore {
         this.engineVersion = version;
     }
 
+    /** O prazo estourou com escritas preparadas na transação aberta: ela não pode mais ser confirmada. */
+    public void doomTransaction(Session session) {
+        Transaction tx = session.tx();
+        if (tx != null) {
+            tx.doom();
+        }
+    }
+
     public void cancelSession(Session session) {
         try {
             rollback(session);
@@ -2290,8 +2306,10 @@ public final class Datastore {
             if (started >= 0 && started == controlState.version()) {
                 return;
             }
-            controlState.restore(controlStore.load());
-            replayControl();
+            try (var cleaning = QueryContext.cleanup()) {
+                controlState.restore(controlStore.load());
+                replayControl();
+            }
         }
     }
 
@@ -2417,9 +2435,16 @@ public final class Datastore {
         if (commitCoordinator != null && !session.inTransaction()) {
             return autocommit(session, work);
         }
-        T result = work.get();
-        backend.flush();
-        return result;
+        if (session.inTransaction()) {
+            QueryContext.wroteInTransaction();
+            return work.get();
+        }
+        try (var writing = QueryContext.committing()) {
+            T result = work.get();
+            writing.done();
+            backend.flush();
+            return result;
+        }
     }
 
     private static void requireWritable(Session s) {

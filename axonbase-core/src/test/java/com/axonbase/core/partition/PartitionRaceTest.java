@@ -9,6 +9,7 @@ import com.axonbase.core.storage.RocksDbBackend;
 import com.axonbase.core.storage.VersionConflictException;
 import com.axonbase.value.AxonJson;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Corridas e falhas no meio das operações de partição: o que não pode perder, duplicar nem ressuscitar linha. */
 @DisplayName("Partições: corridas e falhas")
+@Tag("lento")
 class PartitionRaceTest {
 
     @TempDir

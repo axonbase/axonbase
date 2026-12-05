@@ -1,0 +1,31 @@
+-- Aula 5.1: Condições e retorno
+CREATE produto:cafe SET nome='Café', preco=18.5, categoria='bebidas', estoque=3;
+IF produto:cafe.estoque >= 2 THEN 'tem' ELSE 'falta' END;
+LET $p = produto:cafe; IF $p.estoque >= 5 THEN 'muito' ELSE IF $p.estoque >= 2 THEN 'pouco' ELSE 'zerado' END;
+IF false THEN 'a' END;
+IF true THEN { CREATE log:1 SET m='um'; CREATE log:2 SET m='dois' } END;
+IF true THEN { LET $a = 2; RETURN $a * 10; } END;
+RETURN {nome: produto:cafe.nome, estoque: produto:cafe.estoque};
+IF true THEN { RETURN 'fim'; CREATE log:3 SET m='depois do return' } END;
+SELECT * FROM log;
+-- Aula 5.2: Erros intencionais
+ERROR 'estoque insuficiente';
+ERROR string::concat('só há ', produto:cafe.estoque);
+ERROR 10;
+IF produto:cafe.estoque < 5 THEN ERROR 'estoque insuficiente' END;
+IF produto:cafe.estoque < 5 THEN { ERROR 'estoque insuficiente' } END;
+IF produto:cafe.estoque < 5 THEN { LET $motivo = 'estoque insuficiente'; ERROR $motivo } END;
+-- Prática do tópico 5: validar o estoque antes de registrar o pedido
+LET $q = 5; BEGIN; IF produto:cafe.estoque < $q THEN { LET $motivo = 'estoque insuficiente'; ERROR $motivo } END; CREATE pedido:1 SET produto=produto:cafe, qtd=$q; UPDATE produto:cafe SET estoque = estoque - $q; COMMIT;
+SELECT * FROM pedido;
+SELECT estoque FROM produto:cafe;
+LET $q = 2; BEGIN; IF produto:cafe.estoque < $q THEN { LET $motivo = 'estoque insuficiente'; ERROR $motivo } END; CREATE pedido:2 SET produto=produto:cafe, qtd=$q; UPDATE produto:cafe SET estoque = estoque - $q; COMMIT;
+SELECT * FROM pedido;
+SELECT estoque FROM produto:cafe;
+-- Aula 5.3: Limite de tempo
+SELECT * FROM produto TIMEOUT 5s;
+SELECT * FROM produto WHERE estoque > 0 TIMEOUT 5s;
+UPDATE produto:cafe SET estoque = 3 TIMEOUT 5s;
+-- Aula 5.1: registro que não existe e IF na lista de colunas
+IF produto:nada.estoque < 2 THEN 'menor' ELSE 'nao' END;
+SELECT nome, IF estoque > 2 THEN 'ok' ELSE 'repor' END AS situacao FROM produto;

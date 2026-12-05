@@ -1,6 +1,7 @@
 package com.axonbase.core.cluster;
 
 import com.axonbase.core.storage.MemoryBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * eleição, nem quando um seguidor passa esse tempo recebendo requisições antes de atender.
  */
 @DisplayName("Cluster: sem eleição quando o líder está vivo")
+@Tag("lento")
 class ClusterElectionUnderLoadTest {
 
     /** Mais que o maior prazo de eleição (850 ms), com folga. */

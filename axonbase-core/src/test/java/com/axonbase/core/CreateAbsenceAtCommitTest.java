@@ -3,6 +3,7 @@ package com.axonbase.core;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.storage.RocksDbBackend;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -31,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link RocksDbBackend#occupiedKeyRefusals()} diz qual caminho recusou: só o atalho o incrementa.
  */
 @DisplayName("CREATE com a ausência do id conferida no commit")
+@Tag("lento")
 class CreateAbsenceAtCommitTest {
 
     /** {@code at} no futuro: a tabela com TTL não vence a linha durante o teste. */

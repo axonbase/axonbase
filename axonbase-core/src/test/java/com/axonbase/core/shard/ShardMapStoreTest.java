@@ -3,6 +3,7 @@ package com.axonbase.core.shard;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.hlc.HybridClock;
 import com.axonbase.core.storage.MemoryBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Shards: plano de controle (mapa gravado no grupo de metadados)")
+@Tag("lento")
 class ShardMapStoreTest {
 
     @TempDir

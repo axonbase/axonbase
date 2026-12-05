@@ -5,6 +5,7 @@ import com.axonbase.core.control.ControlStore;
 import com.axonbase.core.engine.IndexBuilder;
 import com.axonbase.core.partition.ColdTier;
 import com.axonbase.core.storage.RocksDbBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -23,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Shards: restauração fora de linha com camada fria")
 @Timeout(300)
+@Tag("lento")
 class ShardColdRestoreTest {
 
     @TempDir

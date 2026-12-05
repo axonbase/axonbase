@@ -11,6 +11,7 @@ import com.axonbase.core.journal.JournalOptions;
 import com.axonbase.core.shard.backup.ShardJournalHooks;
 import com.axonbase.core.storage.PhysicalBackups;
 import com.axonbase.core.storage.RocksDbBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("DR: perda total do cluster, restauração do arquivamento e a um instante")
 @Timeout(300)
+@Tag("lento")
 class ClusterDisasterRecoveryTest {
 
     private static final List<String> IDS = List.of("n1", "n2", "n3");

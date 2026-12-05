@@ -4,6 +4,7 @@ import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.storage.MemoryBackend;
 import com.axonbase.value.AxonValue;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -11,6 +12,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * Testa UPDATE com expressões aritméticas como {@code SET qtd = qtd - 1}.
  */
 class UpdateArithmeticTest {
+
+    @TempDir
+    java.nio.file.Path temporario;
 
     private Session session() {
         Session s = Session.create();
@@ -87,10 +91,7 @@ class UpdateArithmeticTest {
 
     @Test
     void updateComRocksDB() {
-        var dir = java.nio.file.Path.of("/tmp/axon-update-test");
-        deleteDir(dir);
-        dir.toFile().mkdirs();
-
+        var dir = temporario.resolve("update");
         Datastore ds = new Datastore(
             new com.axonbase.core.storage.RocksDbBackend(dir.toString()));
         ds.createDatabase("test", "dev");
@@ -102,17 +103,5 @@ class UpdateArithmeticTest {
 
         long qtd = readLong(ds, "SELECT qtd FROM prod:1", "qtd");
         assertEquals(40, qtd, "qtd deveria ser 40 após 10 decrementos");
-        deleteDir(dir);
-    }
-
-    private static void deleteDir(java.nio.file.Path dir) {
-        if (dir.toFile().exists()) {
-            try {
-                java.nio.file.Files.walk(dir)
-                    .sorted(java.util.Comparator.reverseOrder())
-                    .forEach(p -> p.toFile().delete());
-            } catch (Exception ignored) {
-            }
-        }
     }
 }

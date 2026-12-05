@@ -2,6 +2,7 @@ package com.axonbase.core.cluster;
 
 import com.axonbase.core.Session;
 import com.axonbase.core.engine.Datastore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Cluster: transferência de liderança")
 @Timeout(180)
+@Tag("lento")
 class LeadershipTransferClusterTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(10);

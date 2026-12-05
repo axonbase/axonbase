@@ -3,6 +3,7 @@ package com.axonbase.cli;
 import com.axonbase.core.Session;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.server.AxonServer;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A CLI rodada como processo: o que ela imprime e o código de saída são o contrato com quem a automatiza. */
+@Tag("lento")
 class CliProcessTest {
 
     @TempDir

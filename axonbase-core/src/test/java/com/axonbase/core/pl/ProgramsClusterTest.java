@@ -18,11 +18,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /** Programas AxonPL num cluster Raft de 3 nós: definição, chamada, remoção, versão e reinício. */
 @DisplayName("Cluster: funcoes, procedures e packages AxonPL")
+@Tag("lento")
 class ProgramsClusterTest {
 
     /** Um nó: runtime Raft, backend e datastore ligados entre si. */

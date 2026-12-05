@@ -1,0 +1,262 @@
+> CREATE TABLE cliente (nome string, email string, cidade string);
+null
+> CREATE TABLE produto (nome string, preco decimal, categoria string, estoque int);
+null
+> CREATE TABLE pedido (cliente record, total decimal, status string, criado datetime);
+null
+> CREATE cliente:ana SET nome = '  ana souza ', email = 'ANA@Exemplo.com', cidade = 'São Paulo';
+[{"nome":"  ana souza ","email":"ANA@Exemplo.com","cidade":"São Paulo","id":"cliente:ana"}]
+> CREATE cliente:bruno SET nome = 'Bruno Lima', email = 'bruno@exemplo.com', cidade = 'Recife';
+[{"nome":"Bruno Lima","email":"bruno@exemplo.com","cidade":"Recife","id":"cliente:bruno"}]
+> CREATE cliente:carla SET nome = 'Carla Dias', email = 'carla@exemplo.com', cidade = 'Curitiba';
+[{"nome":"Carla Dias","email":"carla@exemplo.com","cidade":"Curitiba","id":"cliente:carla"}]
+> CREATE produto:cafe SET nome = 'Café em grãos', preco = 38.90dec, categoria = 'bebida', estoque = 12;
+[{"nome":"Café em grãos","preco":{"$decimal":"38.90"},"categoria":"bebida","estoque":12,"id":"produto:cafe"}]
+> CREATE produto:caneca SET nome = 'Caneca de louça', preco = 29.50dec, categoria = 'utensilio', estoque = 30;
+[{"nome":"Caneca de louça","preco":{"$decimal":"29.50"},"categoria":"utensilio","estoque":30,"id":"produto:caneca"}]
+> CREATE produto:filtro SET nome = 'Filtro de papel', preco = 9.75dec, categoria = 'utensilio', estoque = 0;
+[{"nome":"Filtro de papel","preco":{"$decimal":"9.75"},"categoria":"utensilio","estoque":0,"id":"produto:filtro"}]
+> CREATE pedido:p1 SET cliente = cliente:ana, total = 68.40dec, status = 'pago', criado = d'2026-03-10T01:30:00Z';
+ERRO sentença inesperada na posição 111: ''2026-03-10T01:30:00Z''
+> CREATE pedido:p2 SET cliente = cliente:bruno, total = 38.90dec, status = 'aberto', criado = d'2026-03-10T14:47:12Z';
+ERRO sentença inesperada na posição 115: ''2026-03-10T14:47:12Z''
+> CREATE pedido:p3 SET cliente = cliente:carla, total = 97.50dec, status = 'pago', criado = d'2026-03-11T18:05:00Z';
+ERRO sentença inesperada na posição 113: ''2026-03-11T18:05:00Z''
+> SELECT * FROM cliente;
+[{"nome":"  ana souza ","email":"ANA@Exemplo.com","cidade":"São Paulo","id":"cliente:ana"},{"nome":"Bruno Lima","email":"bruno@exemplo.com","cidade":"Recife","id":"cliente:bruno"},{"nome":"Carla Dias","email":"carla@exemplo.com","cidade":"Curitiba","id":"cliente:carla"}]
+> RETURN string::uppercase('cafe');
+"CAFE"
+> RETURN math::pi;
+3.141592653589793
+> SELECT nome, string::uppercase(cidade) AS cidade_maiuscula FROM cliente;
+[{"nome":"  ana souza ","cidade_maiuscula":"SÃO PAULO"},{"nome":"Bruno Lima","cidade_maiuscula":"RECIFE"},{"nome":"Carla Dias","cidade_maiuscula":"CURITIBA"}]
+> SELECT id, string::lowercase(email) AS email FROM cliente WHERE string::lowercase(email) = 'ana@exemplo.com';
+[{"id":"cliente:ana","email":"ana@exemplo.com"}]
+> SELECT id FROM cliente WHERE email = 'ana@exemplo.com';
+[]
+> UPDATE cliente:ana SET email = string::lowercase(email) RETURN string::uppercase(nome) AS nome, email;
+ERRO sentença inesperada na posição 89: 'as'
+> CREATE cliente:davi SET nome = 'Davi', email = 'davi@exemplo.com', cidade = 'Natal' RETURN string::len(nome) AS letras;
+ERRO sentença inesperada na posição 111: 'as'
+> DELETE cliente:davi;
+[]
+> RETURN string::uppercase(string::trim('  ana  '));
+"ANA"
+> RETURN string::Uppercase('x');
+ERRO função desconhecida: string::Uppercase
+> RETURN STRING::uppercase('x');
+"X"
+> RETURN string::upper('x');
+ERRO função desconhecida: string::upper
+> RETURN string::uppercase();
+ERRO a função string::uppercase espera 1 argumento(s), recebeu 0
+> RETURN string::uppercase(NONE);
+""
+> SELECT string::uppercase(apelido) AS a FROM cliente:ana;
+{"a":""}
+> RETURN string::uppercase('a', 'b');
+ERRO a função string::uppercase espera 1 argumento(s), recebeu 2
+> RETURN string::uppercase(123);
+"123"
+> SELECT nome, string::trim(nome) AS aparado, string::capitalize(string::trim(nome)) AS capitalizado, string::len(nome) AS tam, string::len(string::trim(nome)) AS tam_aparado FROM cliente:ana;
+{"nome":"  ana souza ","aparado":"ana souza","capitalizado":"Ana souza","tam":12,"tam_aparado":9}
+> RETURN string::words('  ana   souza ');
+["ana","souza"]
+> RETURN string::split('bebida;utensilio', ';');
+["bebida","utensilio"]
+> RETURN string::join(' ', string::capitalize('ana'), string::capitalize('souza'));
+"Ana Souza"
+> RETURN string::concat('Cafe', ' ', 500, 'g');
+"Cafe 500g"
+> RETURN string::slug('Café em Grãos 500g!');
+"cafe-em-graos-500g"
+> RETURN string::replace('11.222-333', '.', '');
+"11222-333"
+> RETURN string::slice('AxonBase', 0, 4);
+"Axon"
+> RETURN string::slice('AxonBase', -4);
+"Base"
+> RETURN string::pad_start('42', 6, '0');
+"000042"
+> RETURN string::contains('Caneca de louça', 'caneca');
+false
+> RETURN string::contains(string::lowercase('Caneca de louça'), 'caneca');
+true
+> RETURN [string::starts_with('pedido', 'ped'), string::ends_with('a@exemplo.com', '.com'), string::matches('50000-000', '[0-9]{5}-[0-9]{3}')];
+[true,true,true]
+> SELECT nome, preco, math::round(preco) AS arredondado, math::floor(preco) AS piso, math::ceil(preco) AS teto FROM produto;
+[{"nome":"Café em grãos","preco":{"$decimal":"38.90"},"arredondado":39,"piso":38,"teto":39},{"nome":"Caneca de louça","preco":{"$decimal":"29.50"},"arredondado":30,"piso":29,"teto":30},{"nome":"Filtro de papel","preco":{"$decimal":"9.75"},"arredondado":10,"piso":9,"teto":10}]
+> RETURN math::fixed(38.90dec * 0.075dec, 2);
+{"$decimal":"2.92"}
+> RETURN [math::round(2.5), math::round(-2.5), math::fixed(2.345dec, 2)];
+[3,-2,{"$decimal":"2.35"}]
+> RETURN [math::abs(-7), math::pow(2, 10), math::sqrt(81), math::clamp(120, 0, 100)];
+[7,1024.0,9.0,100.0]
+> RETURN [math::sum([10, 20, 30]), math::mean([10, 20, 30]), math::median([9, 1, 5]), math::min([3, 1, 2]), math::max(3, 1, 2)];
+[60,20,5,1,3]
+> RETURN math::round('12.7');
+13
+> RETURN math::round('doze');
+ERRO a função math::round espera number, recebeu "doze"
+> RETURN math::round(NONE);
+0
+> RETURN math::sqrt(-1);
+ERRO resultado de 'math::sqrt' fora do intervalo numérico
+> RETURN 10 / 3;
+{"$decimal":"3.3333333333"}
+> RETURN 10.0 / 4;
+{"$decimal":"2.5"}
+> CREATE pedido:p1 SET cliente = cliente:ana, total = 68.40dec, status = 'pago', criado = d"2026-03-10T01:30:00Z";
+[{"cliente":"cliente:ana","total":{"$decimal":"68.40"},"status":"pago","criado":{"$datetime":"2026-03-10T01:30:00Z"},"id":"pedido:p1"}]
+> CREATE pedido:p2 SET cliente = cliente:bruno, total = 38.90dec, status = 'aberto', criado = d"2026-03-10T14:47:12Z";
+[{"cliente":"cliente:bruno","total":{"$decimal":"38.90"},"status":"aberto","criado":{"$datetime":"2026-03-10T14:47:12Z"},"id":"pedido:p2"}]
+> CREATE pedido:p3 SET cliente = cliente:carla, total = 97.50dec, status = 'pago', criado = d"2026-03-11T18:05:00Z";
+[{"cliente":"cliente:carla","total":{"$decimal":"97.50"},"status":"pago","criado":{"$datetime":"2026-03-11T18:05:00Z"},"id":"pedido:p3"}]
+> UPDATE cliente:ana SET email = string::lowercase(email) RETURN email;
+ERRO RETURN email não é suportado em UPDATE. Use RETURN AFTER, RETURN NONE ou, em UPDATE, UPSERT e DELETE, RETURN BEFORE
+> UPDATE cliente:ana SET cidade = 'São Paulo' RETURN VALUE string::uppercase(string::trim(nome));
+ERRO sentença inesperada na posição 63: 'string'
+> UPDATE cliente:ana SET cidade = 'São Paulo' RETURN string::uppercase(nome);
+ERRO RETURN string::uppercase(nome) não é suportado em UPDATE. Use RETURN AFTER, RETURN NONE ou, em UPDATE, UPSERT e DELETE, RETURN BEFORE
+> SELECT VALUE string::uppercase(string::trim(nome)) FROM cliente;
+["ANA SOUZA","BRUNO LIMA","CARLA DIAS"]
+> RETURN array::distinct(['bebida', 'utensilio', 'utensilio']);
+["bebida","utensilio"]
+> RETURN array::sort(['filtro', 'cafe', 'caneca']);
+["cafe","caneca","filtro"]
+> RETURN array::sort::desc([3, 10, 2]);
+[10,3,2]
+> RETURN [array::len([3, 10, 2]), array::first([3, 10, 2]), array::last([3, 10, 2]), array::at([3, 10, 2], -1), array::at([3], 5)];
+[3,3,2,2,null]
+> RETURN [array::push([1, 2], 2), array::add([1, 2], 2), array::union([1, 2], [2, 3]), array::concat([1, 2], [2, 3])];
+[[1,2,2],[1,2],[1,2,3],[1,2,2,3]]
+> RETURN [array::intersect([1, 2, 3], [2, 3, 4]), array::complement([1, 2, 3], [2, 3, 4]), array::difference([1, 2, 3], [2, 3, 4])];
+[[2,3],[1],[1,4]]
+> RETURN array::flatten([[1, 2], [3, [4]]]);
+[1,2,3,[4]]
+> RETURN array::slice([10, 20, 30, 40], 1, 2);
+[20,30]
+> LET $lista = [3, 1, 2]; RETURN [array::sort($lista), $lista];
+[[1,2,3],[3,1,2]]
+> RETURN array::distinct((SELECT VALUE categoria FROM produto));
+["bebida","utensilio"]
+> RETURN object::keys({ nome: 'Ana', cidade: 'Recife' });
+["nome","cidade"]
+> RETURN object::values({ nome: 'Ana', cidade: 'Recife' });
+["Ana","Recife"]
+> RETURN object::entries({ nome: 'Ana', cidade: 'Recife' });
+[["nome","Ana"],["cidade","Recife"]]
+> RETURN object::from_entries([['nome', 'Ana'], ['cidade', 'Recife']]);
+{"nome":"Ana","cidade":"Recife"}
+> RETURN object::len({ a: 1, b: 2 });
+2
+> RETURN [type::int('42'), type::float('3.5'), type::decimal('19.90'), type::bool('true'), type::string(42)];
+[42,3.5,{"$decimal":"19.90"},true,"42"]
+> RETURN [<int> '42', <string> 42, <decimal> '19.90'];
+[42,"42",{"$decimal":"19.90"}]
+> RETURN type::int('42 unidades');
+ERRO valor inválido para a conversão type::int: "42 unidades"
+> RETURN type::int('3.9');
+ERRO valor inválido para a conversão type::int: "3.9"
+> RETURN type::int(3.9);
+3
+> RETURN <int> 'abc';
+ERRO valor inválido para a conversão type::int: "abc"
+> RETURN <float> 'abc';
+ERRO valor inválido para a conversão type::float: "abc"
+> RETURN <number> '12';
+12.0
+> RETURN <datetime> '2026-03-10T00:00:00Z';
+{"$datetime":"2026-03-10T00:00:00Z"}
+> RETURN type::is::datetime(<datetime> '2026-03-10T00:00:00Z');
+true
+> RETURN type::datetime('2026-03-10T00:00:00Z');
+{"$datetime":"2026-03-10T00:00:00Z"}
+> RETURN [type::bool('sim')];
+ERRO valor inválido para a conversão type::bool: "sim"
+> RETURN [type::int(NONE), type::int(NULL)];
+[null,null]
+> RETURN [type::is::string('42'), type::is::number('42'), type::is::record(cliente:ana), type::is::array([1])];
+[true,false,true,true]
+> SELECT id, type::string(id) AS texto, <string> id AS conversao FROM cliente:ana;
+{"id":"cliente:ana","texto":"cliente:ana","conversao":"cliente:ana"}
+> RETURN [record::id(cliente:ana), record::table(cliente:ana)];
+["ana","cliente"]
+> RETURN type::record('cliente', 'ana');
+"cliente:ana"
+> SELECT nome FROM type::record('cliente', 'bruno');
+{"nome":"Bruno Lima"}
+> RETURN [value::default(NONE, 'sem apelido'), value::coalesce(NULL, NONE, 'x')];
+["sem apelido","x"]
+> RETURN time::now();
+{"$datetime":"<agora>"}
+> SELECT id, criado FROM pedido;
+[{"id":"pedido:p1","criado":{"$datetime":"2026-03-10T01:30:00Z"}},{"id":"pedido:p2","criado":{"$datetime":"2026-03-10T14:47:12Z"}},{"id":"pedido:p3","criado":{"$datetime":"2026-03-11T18:05:00Z"}}]
+> RETURN d"2026-03-10T14:47:12-03:00";
+{"$datetime":"2026-03-10T17:47:12Z"}
+> RETURN d"2026-03-10";
+ERRO Text '2026-03-10' could not be parsed at index 10
+> RETURN type::datetime('2026-03-10');
+{"$datetime":"2026-03-10T00:00:00Z"}
+> RETURN type::datetime('2026-03-10T14:47:12');
+ERRO valor inválido para a conversão datetime: "2026-03-10T14:47:12"
+> RETURN type::datetime('10/03/2026');
+ERRO valor inválido para a conversão datetime: "10/03/2026"
+> SELECT id, time::year(criado) AS ano, time::month(criado) AS mes, time::day(criado) AS dia, time::hour(criado) AS hora, time::clock(criado) AS relogio, time::wday(criado) AS semana FROM pedido:p1;
+{"id":"pedido:p1","ano":2026,"mes":3,"dia":10,"hora":1,"relogio":"01:30","semana":2}
+> SELECT id, time::day(criado, 'America/Sao_Paulo') AS dia, time::hour(criado, 'America/Sao_Paulo') AS hora, time::clock(criado, 'America/Sao_Paulo') AS relogio, time::wday(criado, 'America/Sao_Paulo') AS semana FROM pedido:p1;
+{"id":"pedido:p1","dia":9,"hora":22,"relogio":"22:30","semana":1}
+> RETURN time::day(d"2026-03-10T01:30:00Z", 'Sao Paulo');
+ERRO fuso horário inválido: Sao Paulo (use por exemplo America/Sao_Paulo ou UTC)
+> RETURN time::clock(d"2026-03-10T01:30:00Z", '-03:00');
+"22:30"
+> RETURN time::floor(d"2026-03-10T14:47:12Z", '15m');
+{"$datetime":"2026-03-10T14:45:00Z"}
+> RETURN time::floor(d"2026-03-10T14:47:12Z", '1h');
+{"$datetime":"2026-03-10T14:00:00Z"}
+> RETURN time::floor(d"2026-03-10T01:30:00Z", '1d');
+{"$datetime":"2026-03-10T00:00:00Z"}
+> RETURN time::floor(d"2026-03-10T01:30:00Z", '1d', 'America/Sao_Paulo');
+{"$datetime":"2026-03-09T03:00:00Z"}
+> RETURN time::floor(d"2026-03-10T14:47:12Z", '1w');
+ERRO duração inválida: 1w (use por exemplo 30s, 10m, 1h ou 1d)
+> RETURN time::floor(d"2026-03-10T14:47:12Z", 1h);
+ERRO duração inválida: 3600000ms (use por exemplo 30s, 10m, 1h ou 1d)
+> RETURN [time::unix(d"2026-03-10T00:00:00Z"), time::millis(d"2026-03-10T00:00:00Z")];
+[1773100800,1773100800000]
+> RETURN time::from::unix(1773100800);
+{"$datetime":"2026-03-10T00:00:00Z"}
+> RETURN 1h30m;
+{"$duration":"90m"}
+> RETURN 7d;
+{"$duration":"168h"}
+> RETURN d"2026-03-10T14:00:00Z" + 7d;
+{"$datetime":"2026-03-17T14:00:00Z"}
+> RETURN d"2026-03-10T14:00:00Z" - 90m;
+{"$datetime":"2026-03-10T12:30:00Z"}
+> RETURN d"2026-03-11T00:00:00Z" - d"2026-03-10T00:00:00Z";
+ERRO o operador '-' exige números, mas recebeu datetime
+> RETURN time::unix(d"2026-03-11T00:00:00Z") - time::unix(d"2026-03-10T00:00:00Z");
+86400
+> SELECT id, criado FROM pedido WHERE criado >= d"2026-03-10T00:00:00Z" AND criado < d"2026-03-11T00:00:00Z";
+[{"id":"pedido:p1","criado":{"$datetime":"2026-03-10T01:30:00Z"}},{"id":"pedido:p2","criado":{"$datetime":"2026-03-10T14:47:12Z"}}]
+> SELECT id FROM pedido WHERE criado >= '2026-03-11';
+[{"id":"pedido:p3"}]
+> SELECT id FROM pedido WHERE criado > time::now() - 7d;
+[]
+> SELECT id FROM pedido WHERE time::day(criado, 'America/Sao_Paulo') = 9;
+[{"id":"pedido:p1"}]
+> RETURN [time::year(NONE), time::year()];
+[null,2026]
+> RETURN d"2026-01-31T00:00:00Z" + 1y;
+{"$datetime":"2027-01-31T00:00:00Z"}
+> INFO FOR ROOT;
+{"accesses":{},"details":{"loja":{"databases":["aulas"]}},"functions":["array::add","array::all","array::any","array::append","array::at","array::complement","array::concat","array::difference","array::distinct","array::find_index","array::first","array::flatten","array::insert","array::intersect","array::join","array::last","array::len","array::length","array::max","array::min","array::pop","array::prepend","array::push","array::remove","array::reverse","array::shuffle","array::slice","array::sort","array::sort::asc","array::sort::desc","array::union","avg","count","crypto::md5","crypto::sha1","crypto::sha256","crypto::sha512","encoding::base64::decode","encoding::base64::encode","geo::area","geo::cell","geo::contains","geo::distance","geo::h3","geo::h3::boundary","geo::h3::center","geo::h3::children","geo::h3::disk","geo::h3::parent","geo::h3::resolution","geometry::line","geometry::point","geometry::polygon","graph::connected","graph::path","graph::trail","kv::del","kv::get","kv::scan","kv::set","math::abs","math::ceil","math::clamp","math::exp","math::fixed","math::floor","math::ln","math::log","math::log10","math::log2","math::max","math::mean","math::median","math::min","math::pow","math::product","math::round","math::sign","math::sqrt","math::sum","max","meta::id","meta::tb","min","now","object::entries","object::from_entries","object::keys","object::len","object::length","object::values","rand","rand::bool","rand::enum","rand::float","rand::int","rand::string","rand::uuid","record::exists","record::id","record::table","record::tb","search::highlight","search::score","shard::owned","string::capitalize","string::concat","string::contains","string::ends_with","string::join","string::len","string::length","string::lowercase","string::matches","string::pad_end","string::pad_start","string::repeat","string::replace","string::reverse","string::slice","string::slug","string::split","string::starts_with","string::trim","string::uppercase","string::words","sum","time::clock","time::day","time::floor","time::from::millis","time::from::unix","time::hour","time::millis","time::minute","time::month","time::now","time::second","time::unix","time::wday","time::yday","time::year","type::array","type::bool","type::datetime","type::decimal","type::float","type::int","type::is::array","type::is::bool","type::is::datetime","type::is::none","type::is::null","type::is::number","type::is::object","type::is::record","type::is::string","type::number","type::record","type::string","type::table","value::coalesce","value::default","vector::distance::cosine","vector::distance::euclidean","vector::distance::manhattan","vector::embed","vector::fromstr","vector::similarity::cosine"],"namespaces":["loja"],"users":{}}
+> INFO FOR DB;
+ERRO INFO inválido na posição 11
+> INFO FOR DATABASE;
+{"analyzers":{},"database":"aulas","details":{"cliente":{"drop":false,"events":{},"fields":{"cidade":{"readonly":false,"type":"string"},"email":{"readonly":false,"type":"string"},"nome":{"readonly":false,"type":"string"}},"indexes":{},"name":"cliente","schema":"SCHEMAFULL"},"pedido":{"drop":false,"events":{},"fields":{"cliente":{"readonly":false,"type":"record"},"criado":{"readonly":false,"type":"datetime"},"status":{"readonly":false,"type":"string"},"total":{"readonly":false,"type":"decimal"}},"indexes":{},"name":"pedido","schema":"SCHEMAFULL"},"produto":{"drop":false,"events":{},"fields":{"categoria":{"readonly":false,"type":"string"},"estoque":{"readonly":false,"type":"int"},"nome":{"readonly":false,"type":"string"},"preco":{"readonly":false,"type":"decimal"}},"indexes":{},"name":"produto","schema":"SCHEMAFULL"}},"embeddings":{},"functions":{},"namespace":"loja","packages":{},"procedures":{},"tables":["cliente","pedido","produto"]}
+> RETURN string::nao_existe('x');
+ERRO função desconhecida: string::nao_existe
+> RETURN math::avg([1, 2]);
+ERRO função desconhecida: math::avg

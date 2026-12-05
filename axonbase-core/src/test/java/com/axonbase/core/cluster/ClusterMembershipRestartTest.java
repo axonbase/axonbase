@@ -1,5 +1,6 @@
 package com.axonbase.core.cluster;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -15,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A lista de membros que um seguidor carrega ao reiniciar, depois de uma entrada ou de uma saída. */
 @DisplayName("Raft: membros depois de reiniciar um seguidor")
+@Tag("lento")
 class ClusterMembershipRestartTest {
 
     @TempDir

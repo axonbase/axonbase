@@ -160,6 +160,9 @@ public final class Render {
                 // SELECT VALUE sem FROM
                 if (s2.from() != null) {
                     sb.append(" FROM ").append(expr(s2.from()));
+                    if (!s2.joins().isEmpty() && s2.joins().get(0).fromAlias() != null) {
+                        sb.append(' ').append(id(s2.joins().get(0).fromAlias()));
+                    }
                 }
                 if (s2.timeTravel() != null) {
                     var travel = s2.timeTravel();
@@ -167,8 +170,14 @@ public final class Render {
                         .append(travel.selector()).append(" => ").append(expr(travel.value())).append(')');
                 }
                 for (var join : s2.joins()) {
-                    sb.append(" JOIN ").append(expr(join.source()))
-                        .append(" ON ").append(expr(join.left()))
+                    if (join.kind() != null) {
+                        sb.append(' ').append(join.kind().toUpperCase(java.util.Locale.ROOT));
+                    }
+                    sb.append(" JOIN ").append(expr(join.source()));
+                    if (join.alias() != null) {
+                        sb.append(' ').append(id(join.alias()));
+                    }
+                    sb.append(" ON ").append(expr(join.left()))
                         .append(" = ")
                         .append(grouped(join.right(), precedence(join.right()) <= precedence(Expr.BinaryOp.EQ)));
                 }
@@ -584,7 +593,12 @@ public final class Render {
                 }
                 sb.append(')');
             }
-            case Statement.DropEvent de -> sb.append("DROP EVENT ").append(id(de.name()));
+            case Statement.DropEvent de -> {
+                sb.append("DROP EVENT ").append(id(de.name()));
+                if (de.table() != null) {
+                    sb.append(" ON TABLE ").append(id(de.table()));
+                }
+            }
             case Statement.CreateAnalyzer ca -> {
                 // CREATE ANALYZER sem opção alguma seria lido como a criação de um registro
                 boolean bare = !ca.lowercase() && !ca.stemming() && ca.stopwords().isEmpty();

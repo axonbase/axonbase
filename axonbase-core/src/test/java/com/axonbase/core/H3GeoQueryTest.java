@@ -6,6 +6,7 @@ import com.axonbase.core.storage.MemoryBackend;
 import com.axonbase.core.storage.PhysicalBackups;
 import com.axonbase.core.storage.RocksDbBackend;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Consultas GEO sobre H3 iguais à força bruta")
+@Tag("lento")
 class H3GeoQueryTest {
 
     /** Quando o índice é criado em relação aos dados. */

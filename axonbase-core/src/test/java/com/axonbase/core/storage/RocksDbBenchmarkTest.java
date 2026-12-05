@@ -1,6 +1,7 @@
 package com.axonbase.core.storage;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -16,10 +17,12 @@ class RocksDbBenchmarkTest {
     private static final int RECORDS = 10_000;
     private static final int BATCH_SIZE = 1_000;
 
+    @TempDir
+    Path temporario;
+
     @Test
     void bulkInsertEPointLookup1M() {
-        Path dir = Path.of("/tmp/axon-bench-rocksdb");
-        deleteDir(dir);
+        Path dir = temporario.resolve("db");
         dir.toFile().mkdirs();
 
         RocksDbBackend b = new RocksDbBackend(dir.toString());
@@ -94,7 +97,6 @@ class RocksDbBenchmarkTest {
 
         } finally {
             b.close();
-            deleteDir(dir);
         }
     }
 
@@ -130,17 +132,6 @@ class RocksDbBenchmarkTest {
                 .sum();
         } catch (Exception e) {
             return -1;
-        }
-    }
-
-    private static void deleteDir(Path dir) {
-        if (dir.toFile().exists()) {
-            try {
-                java.nio.file.Files.walk(dir)
-                    .sorted(java.util.Comparator.reverseOrder())
-                    .forEach(p -> p.toFile().delete());
-            } catch (Exception ignored) {
-            }
         }
     }
 }

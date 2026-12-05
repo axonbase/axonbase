@@ -5,6 +5,7 @@ import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.partition.cold.FileSystemColdStore;
 import com.axonbase.core.storage.RocksDbBackend;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * meio.
  */
 @DisplayName("Partições: queda do processo")
+@Tag("lento")
 class PartitionCrashTest {
 
     private static final int ROWS = 20;

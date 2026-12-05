@@ -1,6 +1,7 @@
 package com.axonbase.server;
 
 import com.axonbase.core.engine.Datastore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** O certificado do cliente é opcional por padrão e obrigatório com AXON_TLS_CLIENT_AUTH=require. */
+@Tag("lento")
 class TlsClientAuthHttpsTest {
 
     /** Equivale à variável AXON_TLS_CLIENT_AUTH, para o teste poder defini-la. */

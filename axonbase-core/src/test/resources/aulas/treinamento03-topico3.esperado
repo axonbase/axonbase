@@ -1,0 +1,56 @@
+> CREATE conta:ana SET saldo=100;
+[{"saldo":100,"id":"conta:ana"}]
+> CREATE conta:bruno SET saldo=50;
+[{"saldo":50,"id":"conta:bruno"}]
+> BEGIN; UPDATE conta:ana SET saldo = saldo - 30; UPDATE conta:bruno SET saldo = saldo + 30; COMMIT;
+null
+> SELECT * FROM conta;
+[{"saldo":70,"id":"conta:ana"},{"saldo":80,"id":"conta:bruno"}]
+> BEGIN; UPDATE conta:ana SET saldo = saldo - 30; CANCEL;
+null
+> SELECT * FROM conta:ana;
+{"saldo":70,"id":"conta:ana"}
+> BEGIN; UPDATE conta:ana SET saldo = saldo - 10; ERROR 'parou no meio'; UPDATE conta:bruno SET saldo = saldo + 10; COMMIT;
+ERRO parou no meio
+> SELECT * FROM conta;
+[{"saldo":70,"id":"conta:ana"},{"saldo":80,"id":"conta:bruno"}]
+> BEGIN; UPDATE conta:ana SET saldo = saldo - 5; CREATE conta:bruno SET saldo=0; COMMIT;
+ERRO o registro conta:bruno já existe; use UPDATE ou UPSERT para alterá-lo
+> SELECT * FROM conta;
+[{"saldo":70,"id":"conta:ana"},{"saldo":80,"id":"conta:bruno"}]
+> UPDATE conta:ana SET saldo = saldo - 1; ERROR 'parou'; UPDATE conta:ana SET saldo = saldo - 1;
+ERRO parou
+> SELECT * FROM conta:ana;
+{"saldo":69,"id":"conta:ana"}
+> BEGIN; UPDATE conta:ana SET saldo = 999;
+[{"saldo":999,"id":"conta:ana"}]
+> SELECT * FROM conta:ana;
+{"saldo":69,"id":"conta:ana"}
+> COMMIT;
+ERRO não há transação ativa
+> UPDATE conta:ana SET saldo -= 1;
+ERRO esperado EQ na posição 28, mas apareceu '-'
+> BEGIN; UPDATE conta:ana SET saldo = 40; SAVEPOINT s1; UPDATE conta:ana SET saldo = 2; ROLLBACK TO s1; COMMIT;
+null
+> SELECT * FROM conta:ana;
+{"saldo":40,"id":"conta:ana"}
+> BEGIN; UPDATE conta:ana SET saldo = 41; SAVEPOINT s1; UPDATE conta:ana SET saldo = 2; SAVEPOINT s2; UPDATE conta:ana SET saldo = 3; ROLLBACK TO SAVEPOINT s2; COMMIT;
+null
+> SELECT * FROM conta:ana;
+{"saldo":2,"id":"conta:ana"}
+> BEGIN; SAVEPOINT s1; CREATE conta:carla SET saldo=1; ROLLBACK TO s1; COMMIT;
+null
+> SELECT * FROM conta;
+[{"saldo":2,"id":"conta:ana"},{"saldo":80,"id":"conta:bruno"}]
+> BEGIN; SAVEPOINT s1; UPDATE conta:ana SET saldo = 6; RELEASE SAVEPOINT s1; COMMIT;
+null
+> SELECT * FROM conta:ana;
+{"saldo":6,"id":"conta:ana"}
+> BEGIN; SAVEPOINT s1; RELEASE s1; ROLLBACK TO s1; COMMIT;
+ERRO savepoint inexistente: s1
+> BEGIN; SAVEPOINT s1; ROLLBACK TO s1; ROLLBACK TO s1; COMMIT;
+null
+> BEGIN; SAVEPOINT s1; SAVEPOINT s2; ROLLBACK TO s1; ROLLBACK TO s2; COMMIT;
+ERRO savepoint inexistente: s2
+> SAVEPOINT fora;
+ERRO não há transação ativa

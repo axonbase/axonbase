@@ -42,7 +42,6 @@ import com.axonbase.core.control.AuthCodec;
 import com.axonbase.core.control.ControlCommand;
 import com.axonbase.core.storage.KvBackend;
 import com.axonbase.core.storage.Transaction;
-import com.axonbase.core.storage.VersionedKvBackend;
 import com.axonbase.core.security.AuthCatalog;
 import com.axonbase.parser.ast.Expr;
 import com.axonbase.parser.ast.Query;
@@ -288,11 +287,18 @@ public final class Executor {
         } catch (RuntimeException noDatabase) {
             return runStatementUnbatched(s);
         }
-        if (!(direct instanceof com.axonbase.core.storage.RocksDbBackend rocks)) {
-            return runStatementUnbatched(s);
+        // o armazenamento em memória também grava em lote: um comando interrompido não deixa linhas pela metade
+        if (!(direct instanceof com.axonbase.core.storage.RocksDbBackend
+            || direct instanceof com.axonbase.core.storage.MemoryBackend)) {
+            try (var writing = QueryContext.committing()) {
+                AxonValue result = runStatementUnbatched(s);
+                writing.done();
+                return result;
+            }
         }
+        var versioned = (com.axonbase.core.storage.VersionedKvBackend) direct;
         for (int attempt = 1; ; attempt++) {
-            com.axonbase.core.storage.StatementBatch mine = new com.axonbase.core.storage.StatementBatch(rocks);
+            com.axonbase.core.storage.StatementBatch mine = new com.axonbase.core.storage.StatementBatch(versioned);
             batch = mine;
             batchSagaUndo.clear();
             long outbound = ExternalCalls.count();
@@ -308,7 +314,7 @@ public final class Executor {
                     throw notWritten;
                 }
                 batch = null;
-                mine.commit();
+                commitBatch(mine);
                 batchSagaUndo.clear();
                 return result;
             } catch (com.axonbase.core.storage.VersionConflictException conflict) {
@@ -337,7 +343,26 @@ public final class Executor {
     private void discardBatchSagaSteps() {
         List<Runnable> undo = List.copyOf(batchSagaUndo);
         batchSagaUndo.clear();
-        undo.forEach(Runnable::run);
+        try (var cleaning = QueryContext.cleanup()) {
+            undo.forEach(Runnable::run);
+        }
+    }
+
+    /** Grava o lote. Com o prazo já estourado, nada é gravado e os passos de SAGA do lote saem. */
+    private void commitBatch(com.axonbase.core.storage.StatementBatch mine) {
+        if (mine.pending() == 0) {
+            mine.commit();
+            return;
+        }
+        try (var writing = QueryContext.committing()) {
+            mine.commit();
+            writing.done();
+        } catch (com.axonbase.common.AxonError cancelled) {
+            if (cancelled.code() == QueryContext.CANCELLED) {
+                discardBatchSagaSteps();
+            }
+            throw cancelled;
+        }
     }
 
     /** Registra o passo de uma escrita local. Ele sai junto se o lote ou a transação da escrita for descartado. */
@@ -622,14 +647,12 @@ public final class Executor {
         if (current == null) {
             return restricts(table.permissions());
         }
-        return !current.columns().equals(wanted.columns()) || current.unique() != wanted.unique()
-            || current.count() != wanted.count() || current.geo() != wanted.geo()
-            || current.columnar() != wanted.columnar()
-            || !java.util.Objects.equals(current.searchAnalyzer(), wanted.searchAnalyzer())
-            || !java.util.Objects.equals(current.vectorDimension(), wanted.vectorDimension())
-            || !java.util.Objects.equals(current.vectorDistance(), wanted.vectorDistance())
-            || current.hnswM() != wanted.hnswM() || current.hnswEfc() != wanted.hnswEfc()
-            || current.hnswEfs() != wanted.hnswEfs();
+        boolean plain = plainIndex(wanted.unique(), wanted.count(), wanted.searchAnalyzer(), wanted.geo(),
+            wanted.columnar(), wanted.vectorDimension());
+        return !sameIndex(current, plain && current.columnar()
+            ? new Catalog.IndexDef(wanted.name(), wanted.columns(), false, false, null, false, true, null,
+                wanted.vectorDistance(), wanted.hnswM(), wanted.hnswEfc(), wanted.hnswEfs())
+            : wanted);
     }
 
     private static com.axonbase.common.AxonError refusedToAudited() {
@@ -684,8 +707,22 @@ public final class Executor {
 
     private AxonValue runStatement(Statement s) {
         checkReturn(s);
+        Transaction open = session.tx();
+        boolean inTransaction = open != null && open.isOpen();
+        if (inTransaction && (batchable(s) || writesDirectly(s))) {
+            QueryContext.wroteInTransaction();
+        }
         if (!batchable(s)) {
-            return runStatementUnbatched(s);
+            // dentro de transação nada fica durável antes do commit, que tem o próprio ponto sem volta
+            if (inTransaction || !writesDirectly(s)) {
+                return runStatementUnbatched(s);
+            }
+            // gravam em vários passos: o cancelamento só vale antes de começar
+            try (var writing = QueryContext.committing()) {
+                AxonValue result = runStatementUnbatched(s);
+                writing.done();
+                return result;
+            }
         }
         // a escrita segura o lado de leitura: um bloco da construção de índice nunca vê um statement pela metade
         Database locked = session.namespace() == null || session.database() == null ? null
@@ -700,6 +737,20 @@ public final class Executor {
         } finally {
             read.unlock();
         }
+    }
+
+    /**
+     * Comandos que gravam fora de um lote (esquema, identidades, SAGA). Ficam de fora os que só leem, o controle de
+     * transação, os blocos (cada comando de dentro tem o próprio ponto) e os longos que gravam por partes
+     * (REEMBED, programas AxonPL).
+     */
+    private static boolean writesDirectly(Statement s) {
+        return !(batchable(s) || Datastore.isReadOnly(s) || s instanceof Statement.Use || s instanceof Statement.Let
+            || s instanceof Statement.Return || s instanceof Statement.IfElse || s instanceof Statement.ErrorStmt
+            || s instanceof Statement.Live || s instanceof Kill || s instanceof Statement.Begin
+            || s instanceof Statement.Commit || s instanceof Statement.Cancel || s instanceof Statement.Savepoint
+            || s instanceof Statement.Release || s instanceof Statement.RollbackTo || s instanceof Statement.Reembed
+            || s instanceof Statement.CallProgram);
     }
 
     private AxonValue runStatementUnbatched(Statement s) {
@@ -783,12 +834,12 @@ public final class Executor {
             case Statement.DropTable dt -> runRemoveTable(
                 new Statement.RemoveTable(dt.name()));
             case Statement.AlterTable at -> runAlterTable(at);
-            case Statement.CreateIndex ci -> runDefineIndex(
+            case Statement.CreateIndex ci -> runCreateIndex(
                 new Statement.DefineIndex(ci.name(), ci.table(), ci.columns(), ci.unique(), ci.count(),
                     ci.searchAnalyzer(), ci.geo(), ci.columnar(), ci.vectorDimension(), ci.vectorDistance(),
                     ci.m(), ci.efConstruction(), ci.efSearch()));
             case Statement.DropIndex di -> runDropIndex(di);
-            case Statement.CreateEvent ce -> runDefineEvent(
+            case Statement.CreateEvent ce -> runCreateEvent(
                 new Statement.DefineEvent(ce.name(), ce.table(), ce.when(), ce.then()));
             case Statement.DropEvent de -> runDropEvent(de);
             case Statement.CreateAnalyzer ca -> runDefineAnalyzer(
@@ -992,6 +1043,7 @@ public final class Executor {
             // a notificação não passa pelo filtro nem pela máscara
             throw new com.axonbase.common.AxonError(-32002, Messages.get("data_rule_live_refused"));
         }
+        refuseHistorical(lv.select());
         Database db = db();
         String table = tableName(lv.select().from());
         if (table.isEmpty()) {
@@ -1278,7 +1330,10 @@ public final class Executor {
     }
 
     private AxonValue runReturn(Statement.Return r) {
-        return eval(r.value());
+        AxonValue value = eval(r.value());
+        // solto num script o RETURN só produz o valor; dentro de um bloco ele o encerra
+        returning = blockDepth > 0;
+        return value;
     }
 
     private AxonValue runIfElse(Statement.IfElse ie) {
@@ -2331,6 +2386,7 @@ public final class Executor {
         // lido e apagado aqui para as subqueries desta consulta rodarem inteiras
         boolean partial = partialRequested;
         partialRequested = false;
+        refuseHistorical(sel);
         checkWindow(sel.start(), "START");
         checkWindow(sel.limit(), "LIMIT");
         if (sel.cond() != null && countsRows(sel.cond())) {
@@ -2341,6 +2397,38 @@ public final class Executor {
         // com junção o WHERE fala de mais de uma tabela: lê todas as partições
         try (var scope = prunePartitions(resolved.from(), resolved.joins().isEmpty() ? resolved.cond() : null)) {
             return runSelectResolved(resolved, partial);
+        }
+    }
+
+    /**
+     * AT e BEFORE pedem o dado de um instante passado, e o armazenamento do servidor não guarda histórico: responder
+     * com o dado atual seria uma resposta errada sem aviso.
+     */
+    private void refuseHistorical(Statement.Select sel) {
+        if (sel.timeTravel() != null) {
+            throw errorStmt(Messages.get("stmt_no_history"));
+        }
+    }
+
+    /**
+     * FETCH de um nome que a consulta não devolve nem usa não faria nada. Com {@code *} só uma tabela com esquema
+     * permite saber que a coluna não existe.
+     */
+    private void checkFetch(Database db, Statement.Select sel) {
+        if (sel.fetch().isEmpty()) {
+            return;
+        }
+        boolean star = sel.fields().stream().anyMatch(this::isStar);
+        String text = sel.fields().stream().filter(f -> !isStar(f))
+            .map(com.axonbase.parser.Render::expr).collect(java.util.stream.Collectors.joining(", "));
+        Catalog.TableDef def = sel.from() instanceof Expr.Ident table ? db.catalog().table(table.name()) : null;
+        for (String name : sel.fetch()) {
+            boolean written = java.util.regex.Pattern.compile("(?<![\\p{L}\\p{N}_])"
+                + java.util.regex.Pattern.quote(name) + "(?![\\p{L}\\p{N}_])").matcher(text).find();
+            boolean unknown = unknownColumn(db, def, name);
+            if (!written && (!star || unknown)) {
+                throw errorStmt(Messages.get("stmt_fetch_unknown", name));
+            }
         }
     }
 
@@ -2527,36 +2615,19 @@ public final class Executor {
                 }
             }
         }
-        long timeTravelTs = -1;
-        if (sel.timeTravel() != null) {
-            AxonValue tv = eval(sel.timeTravel().value());
-            // Subquery SELECT VALUE retorna array com 1 elemento
-            if (tv.isArray() && tv.asArray().size() == 1) {
-                tv = tv.asArray().get(0);
-            }
-            if (tv.isDatetime()) {
-                timeTravelTs = tv.asInstant().toEpochMilli();
-            } else if (tv.isNumber()) {
-                timeTravelTs = tv.asLong();
-            } else if (tv.isString()) {
-                try {
-                    timeTravelTs = java.time.Instant.parse(tv.asString()).toEpochMilli();
-                } catch (Exception e) {
-                    throw errorStmt(Messages.get("stmt_time_travel_invalid", tv.asString()));
-                }
-            } else {
-                throw errorStmt(Messages.get("stmt_tt_type"));
-            }
-        }
+        boolean joined = !sel.joins().isEmpty();
+        // numa junção cada linha é um objeto {tabela: registro}; aqui fica a versão com as colunas mascaradas
+        Map<Document, AxonValue> maskedRows = new java.util.IdentityHashMap<>();
         Database db = db();
-        HybridSearch hy = hybridSearch(sel);
+        HybridSearch hy = sel.joins().isEmpty() ? hybridSearch(sel) : null;
         List<Document> docs;
         GroupAggregation streamedAggregation = null;
         if (sel.from() == null) {
             // SELECT VALUE expr() — sem FROM, cria documento virtual vazio
             docs = virtualDocs(AxonValue.object(Map.of()));
-        } else if (timeTravelTs >= 0) {
-            docs = historicalDocs(db, sel, timeTravelTs);
+        } else if (joined) {
+            hy = null;
+            docs = joinDocs(db, sel, maskedRows);
         } else if (hy != null) {
             docs = hybridSourceDocs(db, sel, hy);
         } else {
@@ -2601,29 +2672,29 @@ public final class Executor {
             if (sel.cond() != null) {
                 docs.removeIf(doc -> !truthy(evalCond(sel.cond(), doc)));
             }
-            applyDataRulesFilter(docs);
+            // na junção, regras e permissões já filtraram cada tabela
+            if (!joined) {
+                applyDataRulesFilter(docs);
+            }
             if (hy == null) {
                 // a busca híbrida já pontuou os documentos
                 applySearchScores(sel, docs);
             }
-            if (sel.from() != null) {
+            if (sel.from() != null && !joined) {
                 removeDenied(docs, sel.from());
             }
         }
-        boolean joined = !sel.joins().isEmpty();
-        if (joined) {
-            docs = joinDocs(db, sel, docs);
-        }
+        checkFetch(db, sel);
         List<OrderTerm> orders = ordersByAlias(sel);
         // Com agregação, ORDER BY e LIMIT valem para as linhas agrupadas (depois de GROUP BY e HAVING), não
         // para os documentos de origem: ordenar ou cortar antes mudaria o resultado dos agregados.
-        boolean aggregating = !joined && (sel.grouped() || sel.fields().stream().anyMatch(GroupAggregation::containsAggregate)
-            || sel.having() != null);
+        boolean aggregating = sel.grouped() || sel.fields().stream().anyMatch(GroupAggregation::containsAggregate)
+            || sel.having() != null;
         if (hy != null && orders.isEmpty()) {
             docs.sort((a, b) -> Double.compare(b.searchScore(), a.searchScore()));
         } else if (!orders.isEmpty() && !aggregating) {
             Comparator<Document> cmp = orderComparator(orders);
-            int keep = !joined && sel.limit() != null ? windowEnd(sel) : -1;
+            int keep = sel.limit() != null ? windowEnd(sel) : -1;
             if (keep >= 0 && keep < docs.size()) {
                 // ORDER BY ... LIMIT n: só as START+LIMIT primeiras linhas importam, então um heap de n em vez de ordenar tudo
                 docs = topKOf(docs, cmp, keep);
@@ -2648,9 +2719,12 @@ public final class Executor {
             }
             GroupAggregation aggregation = streamedAggregation;
             if (aggregation == null) {
-                aggregation = new GroupAggregation(sel, groupRowEval(), this::fieldName);
+                aggregation = new GroupAggregation(joined ? withJoinNames(sel) : sel, groupRowEval(),
+                    this::fieldName);
                 for (Document d : docs) {
-                    if (masking) {
+                    if (joined && masking) {
+                        d.setCurrent(maskedRows.get(d));
+                    } else if (masking) {
                         d.setCurrent(applyDataRuleMask(d.current()));
                     }
                     aggregation.accept(d);
@@ -2669,8 +2743,8 @@ public final class Executor {
                 if (!sel.fetch().isEmpty() && !joined) {
                     fetchDocs(d, sel.fetch());
                 }
-                if (masking && !joined) {
-                    d.setCurrent(applyDataRuleMask(d.current()));
+                if (masking) {
+                    d.setCurrent(joined ? maskedRows.get(d) : applyDataRuleMask(d.current()));
                 }
                 AxonValue row = joined ? projectJoin(sel, d) : project(sel, d);
                 // FETCH também vale para colunas calculadas (->comprou->produto AS p ... FETCH p)
@@ -3091,6 +3165,28 @@ public final class Executor {
         });
     }
 
+    /** Linhas que a varredura com LIMIT lê até completar START+LIMIT. */
+    private long rowsUntilWindowFull(Database db, Statement.Select sel) {
+        String table = ((Expr.Ident) sel.from()).name();
+        Window window = windowFor(db, sel);
+        long[] read = {0};
+        int[] accepted = {0};
+        if (window.wanted() > 0) {
+            String prefix = db.ns() + "\u0000" + db.db() + "\u0000" + table + "\u0000";
+            scanRecordEntries(records(db), prefix, raw -> {
+                Document doc = docOf(table, prefix, raw);
+                if (doc != null) {
+                    read[0]++;
+                    if (window.accepts().test(doc)) {
+                        accepted[0]++;
+                    }
+                }
+                return accepted[0] < window.wanted();
+            });
+        }
+        return read[0];
+    }
+
     private List<Document> streamWindowDocs(Database db, Statement.Select sel) {
         String table = ((Expr.Ident) sel.from()).name();
         Window window = windowFor(db, sel);
@@ -3210,39 +3306,146 @@ public final class Executor {
         return top.sorted();
     }
 
-    private List<Document> joinDocs(Database db, Statement.Select sel, List<Document> outer) {
-        List<Document> current = outer;
-        for (var join : sel.joins()) {
-            current = joinPair(db, current, tableName(join.source()), join, tableName(sel.from()));
-        }
-        return current;
+    /** Um lado do ON: o qualificador e o caminho dentro do registro. */
+    private record JoinSide(String qualifier, Expr path) {
     }
 
-    private List<Document> joinPair(Database db, List<Document> outer, String innerTable,
-                                    Statement.Join join, String outerTable) {
-        String outerKey = lastFieldName(join.left());
-        String innerKey = lastFieldName(join.right());
-        List<Document> inner = new ArrayList<>(dbDocs(db, join.source()));
-        applyDataRulesFilter(inner);
-        // numa política a tabela ligada é lida como ela é, como nas ligações: sem isso uma condição que cruze a própria
-        // tabela entraria em recursão
-        if (INSIDE_POLICY.get() == null) {
-            removeDenied(inner, join.source());
-        }
-        boolean masking = masksColumns();
-        List<Document> out = new ArrayList<>();
-        for (Document lo : outer) {
-            AxonValue ok = fieldValue(lo.current(), outerKey);
-            if (unspecified(ok)) {
-                continue;
+    private static JoinSide joinSide(Expr side) {
+        if (side instanceof Expr.Idiom i && !i.parts().isEmpty()
+            && i.parts().get(0) instanceof Expr.Part.Field first) {
+            // $variavel.campo qualifica pelo nome da variável
+            String base = i.base() instanceof Expr.Ident id ? id.name()
+                : i.base() instanceof Expr.Param p ? p.name() : null;
+            if (base == null) {
+                return null;
             }
-            for (Document li : inner) {
-                AxonValue ik = fieldValue(li.current(), innerKey);
-                if (!unspecified(ik) && ok.equals(ik)) {
-                    out.add(flattenJoin(outerTable, masking ? masked(lo) : lo,
-                        innerTable, masking ? masked(li) : li));
+            Expr path = new Expr.Ident(first.name());
+            return new JoinSide(base, i.parts().size() == 1 ? path
+                : new Expr.Idiom(path, i.parts().subList(1, i.parts().size())));
+        }
+        return null;
+    }
+
+    /** O nome da origem do FROM numa junção; lista ou variável sem apelido usa o que o primeiro ON escreve. */
+    private String fromQualifier(Statement.Select sel) {
+        String table = tableName(sel.from());
+        if (!table.isEmpty()) {
+            return table;
+        }
+        Statement.Join first = sel.joins().get(0);
+        String joined = first.alias() != null ? first.alias() : tableName(first.source());
+        for (Expr side : List.of(first.left(), first.right())) {
+            JoinSide named = joinSide(side);
+            if (named != null && !joined.isEmpty() && !named.qualifier().equals(joined)) {
+                return named.qualifier();
+            }
+        }
+        return sel.from() instanceof Expr.Param p ? p.name() : "";
+    }
+
+    /**
+     * Junção por igualdade. Cada linha é {@code {qualificador: registro}}, então WHERE, ORDER BY, GROUP BY e a
+     * projeção usam o avaliador comum sobre {@code qualificador.campo}.
+     */
+    private List<Document> joinDocs(Database db, Statement.Select sel, Map<Document, AxonValue> maskedRows) {
+        if (!sel.fetch().isEmpty()) {
+            throw errorStmt(Messages.get("stmt_join_fetch"));
+        }
+        List<String> qualifiers = new ArrayList<>();
+        String fromAlias = sel.joins().get(0).fromAlias();
+        qualifiers.add(fromAlias != null ? fromAlias : fromQualifier(sel));
+        boolean masking = masksColumns();
+
+        List<Document> fromDocs = new ArrayList<>(sourceDocs(db, sel.from()));
+        applyDataRulesFilter(fromDocs);
+        removeDenied(fromDocs, sel.from());
+        List<Map<String, Document>> rows = new ArrayList<>();
+        for (Document d : fromDocs) {
+            rows.add(Map.of(qualifiers.get(0), d));
+        }
+
+        for (Statement.Join join : sel.joins()) {
+            if (join.kind() != null && !"left".equals(join.kind())) {
+                throw errorStmt(Messages.get("stmt_join_kind", join.kind().toUpperCase(java.util.Locale.ROOT)));
+            }
+            // origem que não é tabela e sem apelido: no ON, a coluna solta é dela
+            boolean unnamed = join.alias() == null && tableName(join.source()).isEmpty();
+            JoinSide a = joinSide(join.left());
+            JoinSide b = joinSide(join.right());
+            String own = join.source() instanceof Expr.Param p ? p.name() : "";
+            if (unnamed && a == null && join.left() instanceof Expr.Ident) {
+                a = new JoinSide(own, join.left());
+            }
+            if (unnamed && b == null && join.right() instanceof Expr.Ident) {
+                b = new JoinSide(own, join.right());
+            }
+            if (a == null || b == null) {
+                throw errorStmt(Messages.get("stmt_join_on"));
+            }
+            String name = join.alias() != null ? join.alias() : tableName(join.source());
+            if (name.isEmpty()) {
+                // origem sem nome de tabela (lista ou variável): o nome é o que o ON usa e ainda não existe
+                name = qualifiers.contains(a.qualifier()) ? b.qualifier() : a.qualifier();
+            }
+            if (qualifiers.contains(name)) {
+                throw errorStmt(Messages.get("stmt_join_alias", name));
+            }
+            JoinSide inner = name.equals(a.qualifier()) ? a : b;
+            JoinSide outer = inner == a ? b : a;
+            if (!name.equals(inner.qualifier()) || !qualifiers.contains(outer.qualifier())) {
+                throw errorStmt(Messages.get("stmt_join_on"));
+            }
+            qualifiers.add(name);
+
+            List<Document> innerDocs = new ArrayList<>(sourceDocs(db, join.source()));
+            applyDataRulesFilter(innerDocs);
+            // numa política a tabela ligada é lida como ela é, como nas ligações: sem isso uma condição que cruze
+            // a própria tabela entraria em recursão
+            if (INSIDE_POLICY.get() == null) {
+                removeDenied(innerDocs, join.source());
+            }
+            List<Map<String, Document>> next = new ArrayList<>();
+            for (Map<String, Document> row : rows) {
+                QueryContext.checkCancelled();
+                Document left = row.get(outer.qualifier());
+                AxonValue wanted = left == null ? AxonValue.none() : evalField(outer.path(), left);
+                boolean matched = false;
+                for (Document candidate : unspecified(wanted) ? List.<Document>of() : innerDocs) {
+                    AxonValue value = evalField(inner.path(), candidate);
+                    // a mesma igualdade do WHERE: ligação casa com id, número com texto numérico
+                    if (!unspecified(value) && equal(wanted, value)) {
+                        Map<String, Document> joined = new LinkedHashMap<>(row);
+                        joined.put(name, candidate);
+                        next.add(joined);
+                        matched = true;
+                    }
+                }
+                if (!matched && join.kind() != null) {
+                    next.add(row);
                 }
             }
+            rows = next;
+        }
+        checkJoinColumns(sel, qualifiers);
+
+        List<Document> out = new ArrayList<>(rows.size());
+        for (Map<String, Document> row : rows) {
+            Map<String, AxonValue> plain = new LinkedHashMap<>();
+            Map<String, AxonValue> masked = new LinkedHashMap<>();
+            for (String qualifier : qualifiers) {
+                Document d = row.get(qualifier);
+                if (d != null) {
+                    plain.put(qualifier, d.current());
+                    if (masking) {
+                        masked.put(qualifier, applyDataRuleMask(d.current()));
+                    }
+                }
+            }
+            Document doc = new Document(row.get(qualifiers.get(0)).id(), AxonValue.object(plain));
+            if (masking) {
+                maskedRows.put(doc, AxonValue.object(masked));
+            }
+            out.add(doc);
         }
         return out;
     }
@@ -3251,60 +3454,91 @@ public final class Executor {
         return v.isNone() || v.isNull();
     }
 
-    private List<Document> dbDocs(Database db, com.axonbase.parser.ast.Expr source) {
-        return sourceDocs(db, source);
+    /** Numa junção toda coluna diz a tabela; uma coluna solta viria nula sem aviso. */
+    private void checkJoinColumns(Statement.Select sel, List<String> qualifiers) {
+        Set<String> outputs = new java.util.HashSet<>();
+        for (Expr f : sel.fields()) {
+            if (f instanceof Expr.Alias a) {
+                outputs.add(a.name());
+            }
+        }
+        sel.fields().forEach(f -> checkJoinColumn(f, qualifiers, Set.of()));
+        checkJoinColumn(sel.cond(), qualifiers, Set.of());
+        sel.group().forEach(g -> checkJoinColumn(g, qualifiers, outputs));
+        // o agregado sem apelido responde pelo nome implícito, como numa tabela só
+        for (Expr f : sel.fields()) {
+            if (!(f instanceof Expr.Alias) && GroupAggregation.containsAggregate(f)) {
+                outputs.add(fieldName(f));
+            }
+        }
+        checkJoinColumn(sel.having(), qualifiers, outputs);
+        sel.orders().forEach(o -> checkJoinColumn(o.field(), qualifiers, outputs));
     }
 
-    /** Funde as dúas orixes nun obxecto achatado coas claves prefixadas pola táboa. */
-    private Document flattenJoin(String outerTable, Document outer, String innerTable, Document inner) {
-        Map<String, AxonValue> flat = new LinkedHashMap<>();
-        if (outer.current().isObject()) {
-            outer.current().asObject().forEach((k, v) -> flat.put(outerTable + "." + k, v));
-        }
-        if (inner.current().isObject()) {
-            inner.current().asObject().forEach((k, v) -> flat.put(innerTable + "." + k, v));
-        }
-        return new Document(outer.id(), AxonValue.object(flat));
-    }
-
-    /** Nome do campo que casa no lado esquerdo/dereito do JOIN. */
-    private static String lastFieldName(Expr field) {
-        if (field instanceof Expr.Alias a) {
-            return lastFieldName(a.expr());
-        }
-        if (field instanceof Expr.Idiom i) {
-            String last = null;
-            for (Expr.Part p : i.parts()) {
-                if (p instanceof Expr.Part.Field f) {
-                    last = f.name();
+    private void checkJoinColumn(Expr e, List<String> qualifiers, Set<String> outputs) {
+        switch (e) {
+            case null -> { }
+            case Expr.Ident id -> {
+                String name = id.name();
+                if (!name.equals("*") && !outputs.contains(name) && !name.equalsIgnoreCase("now")
+                    && !name.equalsIgnoreCase("current_timestamp")) {
+                    throw errorStmt(Messages.get("stmt_join_column", name));
                 }
             }
-            return last != null ? last : "";
+            case Expr.Idiom i -> {
+                if (i.base() instanceof Expr.Ident base) {
+                    if (!qualifiers.contains(base.name()) && !outputs.contains(base.name())) {
+                        throw errorStmt(Messages.get("stmt_join_column", base.name()));
+                    }
+                } else {
+                    checkJoinColumn(i.base(), qualifiers, outputs);
+                }
+            }
+            case Expr.Alias a -> checkJoinColumn(a.expr(), qualifiers, outputs);
+            case Expr.Binary b -> {
+                checkJoinColumn(b.left(), qualifiers, outputs);
+                checkJoinColumn(b.right(), qualifiers, outputs);
+            }
+            case Expr.Unary u -> checkJoinColumn(u.operand(), qualifiers, outputs);
+            case Expr.Cast c -> checkJoinColumn(c.operand(), qualifiers, outputs);
+            case Expr.Call c -> c.args().forEach(a -> checkJoinColumn(a, qualifiers, outputs));
+            case Expr.ArrayLit a -> a.items().forEach(i -> checkJoinColumn(i, qualifiers, outputs));
+            case Expr.ObjectLit o -> o.entries().forEach(en -> checkJoinColumn(en.value(), qualifiers, outputs));
+            default -> { }
         }
-        if (field instanceof Expr.Ident id) {
-            return id.name();
-        }
-        return "";
     }
 
-    /** Proxección sobre unha fila xa achatada: as claves prefixadas están en {@code táboa.campo}. */
+    /** A coluna agrupada de uma junção sai com o nome escrito ({@code tabela.campo}), como as demais. */
+    private Statement.Select withJoinNames(Statement.Select s) {
+        List<Expr> fields = s.fields().stream()
+            .map(f -> f instanceof Expr.Idiom ? (Expr) new Expr.Alias(f, joinFieldName(f)) : f).toList();
+        return new Statement.Select(fields, s.valueOnly(), s.only(), s.from(), s.cond(), s.orders(), s.group(),
+            s.limit(), s.start(), s.fetch(), s.joins(), s.timeTravel(), s.having(), s.groupAll());
+    }
+
+    /** {@code *} numa junção: uma chave {@code tabela.campo} por coluna. */
+    private static Map<String, AxonValue> flatten(AxonValue row) {
+        Map<String, AxonValue> flat = new LinkedHashMap<>();
+        row.asObject().forEach((qualifier, record) -> {
+            if (record.isObject()) {
+                record.asObject().forEach((k, v) -> flat.put(qualifier + "." + k, v));
+            }
+        });
+        return flat;
+    }
+
     private AxonValue projectJoin(Statement.Select sel, Document doc) {
         if (sel.valueOnly() && !sel.fields().isEmpty()) {
             Expr first = sel.fields().get(0);
-            return isStar(first) ? doc.current() : joinFlatValue(first, doc);
-        }
-        if (sel.fields().size() == 1 && isStar(sel.fields().get(0))) {
-            return doc.current();
+            return isStar(first) ? AxonValue.object(flatten(doc.current())) : joinValue(first, doc);
         }
         Map<String, AxonValue> m = new LinkedHashMap<>();
         for (Expr f : sel.fields()) {
             if (isStar(f)) {
-                if (doc.current().isObject()) {
-                    m.putAll(doc.current().asObject());
-                }
+                m.putAll(flatten(doc.current()));
                 continue;
             }
-            m.put(joinFieldName(f), joinFlatValue(f, doc));
+            m.put(joinFieldName(f), joinValue(f, doc));
         }
         return AxonValue.object(m);
     }
@@ -3316,25 +3550,12 @@ public final class Executor {
         if (f instanceof Expr.Idiom i) {
             return idiomToString(i);
         }
-        if (f instanceof Expr.Ident id) {
-            return id.name();
-        }
-        return "value";
+        return fieldName(f);
     }
 
-    private AxonValue joinFlatValue(Expr f, Document doc) {
-        if (f instanceof Expr.Alias a) {
-            return joinFlatValue(a.expr(), doc);
-        }
-        if (f instanceof Expr.Idiom i && i.base() instanceof Expr.Ident base
-            && i.parts().size() == 1 && i.parts().get(0) instanceof Expr.Part.Field pf) {
-            return fieldValue(doc.current(), base.name() + "." + pf.name());
-        }
-        if (f instanceof Expr.Ident id) {
-            return doc.current().isObject() && id.name().equals("*")
-                ? doc.current() : fieldValue(doc.current(), id.name());
-        }
-        return AxonValue.nul();
+    private AxonValue joinValue(Expr f, Document doc) {
+        AxonValue value = f instanceof Expr.Alias a ? joinValue(a.expr(), doc) : evalField(f, doc);
+        return value.isNone() ? AxonValue.nul() : value;
     }
 
 /**
@@ -4381,6 +4602,7 @@ return score;
      * filas reais que pasan pola etapa de orixe.
      */
     private AxonValue runExplain(Statement.Explain ex) {
+        refuseHistorical(ex.select());
         Database db = db();
         Statement.Select sel = rewriteEmbeddingMatches(ex.select());
         ExplainPlan plan = planExplain(db, sel);
@@ -4461,19 +4683,82 @@ return score;
         return new ExplainPlan(PS_SCAN, null, table);
     }
 
-    /** Igualdade `campo = literal` sobre unha columna con índice único. */
+    /** {@code coluna = valor} que um índice pode atender. */
+    private record Equality(String column, AxonValue value) {
+    }
+
+    /**
+     * Coluna de um lado e literal, id ou variável do outro. Só valores simples: para lista, objeto, data, nulo ou
+     * variável sem valor as chaves do índice não alcançam tudo o que o WHERE aceita, e a tabela é varrida.
+     */
+    private Equality indexEquality(Statement.Select sel) {
+        if (!(sel.from() instanceof Expr.Ident) || !(sel.cond() instanceof Expr.Binary eq)
+            || eq.op() != Expr.BinaryOp.EQ) {
+            return null;
+        }
+        boolean reversed = !(eq.left() instanceof Expr.Ident);
+        Expr column = reversed ? eq.right() : eq.left();
+        Expr other = reversed ? eq.left() : eq.right();
+        if (!(column instanceof Expr.Ident field) || field.name().equals("id")
+            || !(other instanceof Expr.Literal || other instanceof Expr.Param || other instanceof Expr.RecordId)) {
+            return null;
+        }
+        // variável não definida: quem decide é o WHERE
+        AxonValue value = other instanceof Expr.Param p ? parameter(p.name()) : eval(other);
+        return value != null && (value.isString() || value.isNumber() || value.isBool() || value.isRecordId())
+            ? new Equality(field.name(), value) : null;
+    }
+
+    private static boolean looksNumeric(AxonValue value) {
+        if (value.isNumber()) {
+            return true;
+        }
+        if (!value.isString()) {
+            return false;
+        }
+        try {
+            new java.math.BigDecimal(value.asString());
+            return true;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    /**
+     * A chave do UNIQUE só alcança a escrita exata do valor, e o WHERE iguala {@code 10}, {@code 10.0} e
+     * {@code '10'}: diz se, para um número ou texto numérico, o índice devolve o mesmo que a varredura. Na dúvida,
+     * varre.
+     */
+    private static boolean uniqueKeyIsEnough(Catalog.TableDef def, Equality eq, boolean literalRight) {
+        Catalog.FieldDef field = def.fields().get(eq.column());
+        String type = field == null || field.type() == null ? ""
+            : String.valueOf(field.type()).toLowerCase(java.util.Locale.ROOT);
+        if (!literalRight) {
+            return eq.value().isString() && type.matches("(string|text|varchar|char).*");
+        }
+        // o literal à direita já usava o índice; numa coluna numérica só o inteiro gravado como inteiro é seguro
+        if (type.matches("(float|double|decimal|number|numeric).*")) {
+            return false;
+        }
+        return !type.matches("(int|integer|bigint).*") || eq.value().isNumber() && eq.value().toString().matches("-?\\d+");
+    }
+
+    /** Igualdade sobre unha columna con índice único. */
     private Catalog.IndexDef uniqueIndexFor(Database db, String table, Statement.Select sel) {
-        if (table.isBlank() || !(sel.cond() instanceof Expr.Binary eq)
-            || eq.op() != Expr.BinaryOp.EQ || !(eq.left() instanceof Expr.Ident field)
-            || !(eq.right() instanceof Expr.Literal)) {
+        Equality field = table.isBlank() ? null : indexEquality(sel);
+        if (field == null) {
             return null;
         }
         Catalog.TableDef def = db.catalog().table(table);
         if (def == null) {
             return null;
         }
+        boolean literalRight = sel.cond() instanceof Expr.Binary eq && eq.right() instanceof Expr.Literal;
+        if (looksNumeric(field.value()) && !uniqueKeyIsEnough(def, field, literalRight)) {
+            return null;
+        }
         return def.indexes().values().stream().filter(Catalog.IndexDef::ready)
-            .filter(i -> i.unique() && i.columns().size() == 1 && i.columns().contains(field.name()))
+            .filter(i -> i.unique() && i.columns().size() == 1 && i.columns().contains(field.column()))
             .findFirst().orElse(null);
     }
 
@@ -4527,41 +4812,6 @@ return score;
         }
         return def.indexes().values().stream().filter(Catalog.IndexDef::ready)
             .filter(i -> i.search() && i.columns().contains(field.name())).findFirst().orElse(null);
-    }
-
-    /**
-     * Carrega documentos do ledger histórico no timestamp dado.
-     */
-    private List<Document> historicalDocs(Database db, Statement.Select sel, long timestamp) {
-        String table = tableName(sel.from());
-        if (table == null) {
-            throw errorStmt(Messages.get("stmt_no_table"));
-        }
-        KvBackend bk = records(db);
-        if (bk instanceof com.axonbase.core.partition.PartitionedKv view && db.catalog().partitioning(table) == null) {
-            bk = view.base(); // a vista só importa para tabela particionada; o histórico precisa do armazenamento
-        }
-        if (!(bk instanceof VersionedKvBackend vbk)) {
-            throw errorStmt(Messages.get("stmt_no_wal"));
-        }
-        String prefix = db.ns() + "\u0000" + db.db() + "\u0000" + table + "\u0000";
-        List<String> keys = bk.keysWithPrefix(prefix);
-        List<Document> docs = new ArrayList<>();
-        for (String key : keys) {
-            // Primeiro tenta o ledger histórico
-            Optional<byte[]> raw = vbk.snapshotAt(key, timestamp);
-            if (raw.isEmpty()) {
-                // Sem entrada no ledger: tenta o valor atual (registro nunca modificado)
-                raw = bk.get(key);
-            }
-            if (raw.isEmpty()) continue;
-            AxonValue record = decode(raw.get());
-            if (!record.isObject()) continue;
-            String keyPart = key.substring(prefix.length());
-            RecordId rid = new RecordId(table, parseKey(keyPart));
-            docs.add(new Document(rid, record));
-        }
-        return docs;
     }
 
     private List<Document> fullScanDocs(Database db, Statement.Select sel) {
@@ -4646,6 +4896,9 @@ return score;
         if (PS_COLUMNAR_AGG.equals(plan.strategy())) {
             return columnarEntryCount(db, plan);
         }
+        if (PS_SCAN.equals(plan.strategy()) && isStreamableWindow(sel)) {
+            return rowsUntilWindowFull(db, sel);
+        }
         List<Document> docs = switch (plan.strategy()) {
             case PS_UNIQUE -> loadUniqueDocs(db, sel, plan.index());
             case PS_FULLTEXT -> {
@@ -4675,12 +4928,9 @@ return score;
     }
 
     private List<Document> loadUniqueDocs(Database db, Statement.Select sel, Catalog.IndexDef index) {
-        Expr.Binary eq = (Expr.Binary) sel.cond();
-        String field = eq.left() instanceof Expr.Ident id ? id.name() : "";
-        AxonValue value = eval(eq.right());
-        if (value == null || value.isNull() || value.isNone()) {
-            return List.of();
-        }
+        Equality eq = indexEquality(sel);
+        String field = eq.column();
+        AxonValue value = eq.value();
         String table = tableName(sel.from());
         // a entrada pode ter saído do texto ou da ligação: procura todas as formas do valor
         Set<String> rowKeys = new LinkedHashSet<>();
@@ -5365,7 +5615,113 @@ return score;
         return AxonValue.nul();
     }
 
-    private AxonValue runDefineIndex(DefineIndex di) {
+    /**
+     * CREATE INDEX não troca outro índice de mesmo nome nem aceita tabela ou coluna que não existem. Na releitura do
+     * catálogo e na importação a definição já foi aceita.
+     */
+    private AxonValue runCreateIndex(DefineIndex di) {
+        if (ds.isReplaying() || session.restoring()) {
+            return runDefineIndex(di);
+        }
+        Database db = db();
+        Catalog.TableDef def = db.catalog().table(di.table());
+        if (def == null && countRecords(db, di.table()) == 0) {
+            throw errorStmt(Messages.get("stmt_index_no_table", di.name(), di.table()));
+        }
+        // sem esquema qualquer campo pode aparecer depois
+        for (String column : di.columns()) {
+            if (unknownColumn(db, def, column)) {
+                throw errorStmt(Messages.get("stmt_index_no_column", di.name(), column, di.table()));
+            }
+        }
+        Catalog.IndexDef current = def == null ? null : def.indexes().get(di.name());
+        boolean upgrade = current != null && current.columns().equals(di.columns())
+            && plainIndex(current.unique(), current.count(), current.searchAnalyzer(), current.geo(),
+                current.columnar(), current.vectorDimension());
+        if (current != null && !upgrade && !sameIndex(current, indexOf(withEntries(di)))) {
+            throw errorStmt(Messages.get("stmt_index_exists", di.name(), di.table()));
+        }
+        // repetir o índice simples que já está pronto não o reconstrói
+        if (current != null && current.ready() && withEntries(di) != di && sameIndex(current, indexOf(withEntries(di)))
+            && records(db).get(equalityOnlyKey(db, di.table(), di.name())).isPresent()) {
+            return AxonValue.nul();
+        }
+        return runDefineIndex(di);
+    }
+
+    /**
+     * A tabela declara colunas, esta não está entre elas e nenhum registro a tem (o esquema não impede gravar campos
+     * não declarados).
+     */
+    private boolean unknownColumn(Database db, Catalog.TableDef def, String column) {
+        if (def == null || !def.schemafull() || def.fields().isEmpty()) {
+            return false;
+        }
+        String field = column.split("[.\\[]", 2)[0];
+        if (field.equals("id") || def.fields().containsKey(field) || def.fields().containsKey(column)) {
+            return false;
+        }
+        String prefix = db.ns() + "\u0000" + db.db() + "\u0000" + def.name() + "\u0000";
+        boolean[] written = {false};
+        scanRecordEntries(records(db), prefix, raw -> {
+            Document doc = docOf(def.name(), prefix, raw);
+            written[0] = doc != null && doc.current().isObject() && doc.current().asObject().containsKey(field);
+            return !written[0];
+        });
+        return !written[0];
+    }
+
+    /** CREATE EVENT não troca em silêncio outro evento de mesmo nome; DEFINE EVENT troca. */
+    private AxonValue runCreateEvent(DefineEvent de) {
+        if (!ds.isReplaying() && !session.restoring()) {
+            Catalog.TableDef def = db().catalog().table(de.table());
+            Catalog.EventDef current = def == null ? null : def.events().get(de.name());
+            if (current != null && !com.axonbase.parser.Render.stmt(de).equals(com.axonbase.parser.Render.stmt(
+                new Statement.DefineEvent(de.name(), de.table(), current.whenExpr(), current.then())))) {
+                throw errorStmt(Messages.get("stmt_event_exists", de.name(), de.table()));
+            }
+        }
+        return runDefineEvent(de);
+    }
+
+    private static Catalog.IndexDef indexOf(DefineIndex di) {
+        return new Catalog.IndexDef(di.name(), di.columns(), di.unique(), di.count(),
+            di.searchAnalyzer(), di.geo(), di.columnar(), di.vectorDimension(), di.vectorDistance(),
+            di.m(), di.efConstruction(), di.efSearch());
+    }
+
+    private static boolean sameIndex(Catalog.IndexDef current, Catalog.IndexDef wanted) {
+        return current.columns().equals(wanted.columns()) && current.unique() == wanted.unique()
+            && current.count() == wanted.count() && current.geo() == wanted.geo()
+            && current.columnar() == wanted.columnar()
+            && java.util.Objects.equals(current.searchAnalyzer(), wanted.searchAnalyzer())
+            && java.util.Objects.equals(current.vectorDimension(), wanted.vectorDimension())
+            && java.util.Objects.equals(current.vectorDistance(), wanted.vectorDistance())
+            && current.hnswM() == wanted.hnswM() && current.hnswEfc() == wanted.hnswEfc()
+            && current.hnswEfs() == wanted.hnswEfs();
+    }
+
+    /** Um índice sem opção nenhuma. */
+    private static boolean plainIndex(boolean unique, boolean count, String analyzer, boolean geo, boolean columnar,
+                                      Integer dimension) {
+        return !unique && !count && analyzer == null && !geo && !columnar && dimension == null;
+    }
+
+    /**
+     * O índice simples mantém as mesmas entradas do COLUMNAR, que atendem a igualdade, e é gravado como tal: uma
+     * versão anterior do motor que leia a definição continua mantendo as entradas. Na releitura nada muda: o índice
+     * simples criado antes não tem entradas até ser criado de novo.
+     */
+    private static DefineIndex withEntries(DefineIndex di) {
+        if (!plainIndex(di.unique(), di.count(), di.searchAnalyzer(), di.geo(), di.columnar(), di.vectorDimension())) {
+            return di;
+        }
+        return new DefineIndex(di.name(), di.table(), di.columns(), false, false, null, false, true, null,
+            di.vectorDistance(), di.m(), di.efConstruction(), di.efSearch());
+    }
+
+    private AxonValue runDefineIndex(DefineIndex written) {
+        DefineIndex di = ds.isReplaying() ? written : withEntries(written);
         Database db = db();
         Catalog.TableDef def = ensureTable(db, di.table());
         // no replay a definição já foi aceita: recusá-la agora impediria a base de abrir
@@ -5447,6 +5803,11 @@ return score;
                 purgeIndexEntries(db, di.table(), previous);
             }
             records(db).put(marker, new byte[]{1});
+            if (di != written) {
+                records(db).put(equalityOnlyKey(db, di.table(), di.name()), new byte[]{1});
+            } else {
+                records(db).delete(equalityOnlyKey(db, di.table(), di.name()));
+            }
             newIndex.markBuilding();
             def.indexes().put(di.name(), newIndex);
             bumpIndexEpoch(db);
@@ -5479,6 +5840,11 @@ return score;
         if (session.inTransaction() && session.txIndexEpoch() == now - 1) {
             session.txIndexEpoch(now);
         }
+    }
+
+    /** Marca o índice escrito sem opção: entradas como as do COLUMNAR, sem responder agregações. */
+    private static String equalityOnlyKey(Database db, String table, String index) {
+        return "IXEQ|" + db.ns() + "|" + db.db() + "|" + table + "|" + index;
     }
 
     private static String buildMarkerKey(Database db, String table, String index) {
@@ -5520,7 +5886,7 @@ return score;
         try {
             work.run();
             batch = null;
-            mine.commit();
+            commitBatch(mine);
         } finally {
             batch = null;
             mine.discard();
@@ -5632,7 +5998,8 @@ return score;
             return false;
         }
         inBatch(db, () -> {
-            if (index.columnar()) {
+            // sem a chave de pronto as agregações leem os registros: o índice simples só atende a igualdade
+            if (index.columnar() && records(db).get(equalityOnlyKey(db, table, index.name())).isEmpty()) {
                 records(db).put(com.axonbase.core.storage.ColumnarIndex.readyKey(db.ns(), db.db(), table, index.name()),
                     new byte[]{1});
             }
@@ -5673,9 +6040,8 @@ return score;
             if (batchKeys.isEmpty()) {
                 return;
             }
-            for (String k : batchKeys) {
-                records(db).delete(k);
-            }
+            // um lote por bloco: uma gravação no log para as 10 mil chaves, e não uma por chave
+            inBatch(db, () -> batchKeys.forEach(k -> records(db).delete(k)));
         }
     }
 
@@ -6658,6 +7024,10 @@ return score;
 
     private AxonValue runDropIndex(Statement.DropIndex di) {
         Database db = db();
+        if (di.table() == null && db.catalog().tables().stream()
+            .filter(def -> def.indexes().containsKey(di.name())).count() > 1) {
+            throw errorStmt(Messages.get("stmt_drop_ambiguous", "INDEX", di.name()));
+        }
         for (Catalog.TableDef def : db.catalog().tables()) {
             if (di.table() != null && !di.table().equals(def.name())) {
                 continue;
@@ -6668,9 +7038,11 @@ return score;
             try {
                 removed = def.indexes().remove(di.name());
                 if (removed != null) {
-                    purgeIndexEntries(db, def.name(), removed);
-                    records(db).delete(buildMarkerKey(db, def.name(), removed.name()));
+                    // o marcador vale enquanto as entradas saem: uma queda no meio faz o reinício reconstruir o
+                    // índice, em vez de tê-lo como pronto com parte das entradas
+                    records(db).put(buildMarkerKey(db, def.name(), removed.name()), new byte[]{1});
                     bumpIndexEpoch(db);
+                    purgeIndexEntries(db, def.name(), removed);
                 }
             } finally {
                 write.unlock();
@@ -6679,6 +7051,7 @@ return score;
                 // o plano de controle só sabe substituir: a definição sai dele, senão o reinício a recriaria
                 ds.removeControl(session, db.ns(), db.db(), ControlCommand.Kind.INDEX,
                     def.name() + ":" + removed.name());
+                records(db).delete(buildMarkerKey(db, def.name(), removed.name()));
                 return AxonValue.nul();
             }
         }
@@ -6688,13 +7061,19 @@ return score;
 
     private AxonValue runDropEvent(Statement.DropEvent de) {
         Database db = db();
-        for (Catalog.TableDef def : db.catalog().tables()) {
-            if (def.events().remove(de.name()) != null) {
-                ds.removeControl(session, db.ns(), db.db(), ControlCommand.Kind.EVENT, def.name() + ":" + de.name());
-                return AxonValue.nul();
-            }
+        List<Catalog.TableDef> owners = db.catalog().tables().stream()
+            .filter(def -> de.table() == null || de.table().equals(def.name()))
+            .filter(def -> def.events().containsKey(de.name())).toList();
+        if (owners.isEmpty()) {
+            throw errorStmt(Messages.get("stmt_event_missing", de.name()));
         }
-        throw errorStmt(Messages.get("stmt_event_missing", de.name()));
+        if (owners.size() > 1) {
+            throw errorStmt(Messages.get("stmt_drop_ambiguous", "EVENT", de.name()));
+        }
+        Catalog.TableDef def = owners.get(0);
+        def.events().remove(de.name());
+        ds.removeControl(session, db.ns(), db.db(), ControlCommand.Kind.EVENT, def.name() + ":" + de.name());
+        return AxonValue.nul();
     }
 
     private AxonValue runDropAnalyzer(Statement.DropAnalyzer da) {
@@ -8123,7 +8502,8 @@ return score;
         return switch (d) {
             case "in" -> List.of("in");
             case "both" -> List.of("out", "in");
-            default -> List.of("out");
+            case "out", "" -> List.of("out");
+            default -> throw AxonError.internal(Messages.get("stmt_graph_direction", d));
         };
     }
 
@@ -8300,10 +8680,31 @@ return score;
         return AxonValue.array(list);
     }
 
+    private int blockDepth;
+    private boolean returning;
+
+    /**
+     * Um RETURN encerra o bloco e os blocos de IF que o contêm. Um bloco usado como valor (num LET, num campo)
+     * encerra só a si mesmo.
+     */
     private AxonValue block(Expr.Block b) {
         AxonValue result = AxonValue.nul();
-        for (Statement s : b.statements()) {
-            result = runStatement(s);
+        blockDepth++;
+        returning = false;
+        try {
+            for (Statement s : b.statements()) {
+                result = runStatement(s);
+                if (returning) {
+                    if (s instanceof Statement.Return || s instanceof Statement.IfElse) {
+                        break;
+                    }
+                    returning = false;
+                }
+            }
+        } finally {
+            if (--blockDepth == 0) {
+                returning = false;
+            }
         }
         return result;
     }
@@ -9093,11 +9494,11 @@ return score;
         if (table.isBlank()) return null;
         Catalog.TableDef def = db.catalog().table(table);
         if (def == null) return null;
+        Equality eq = indexEquality(sel);
+        if (eq == null) return null;
         for (Catalog.IndexDef idx : def.indexes().values()) {
             // em construção, o índice só tem parte das linhas
-            if (!idx.columnar() || !idx.ready()) continue;
-            if (sel.cond() instanceof Expr.Binary eq && eq.op() == Expr.BinaryOp.EQ
-                && eq.left() instanceof Expr.Ident && idx.columns().contains(((Expr.Ident) eq.left()).name())) {
+            if (idx.columnar() && idx.ready() && idx.columns().contains(eq.column())) {
                 return idx;
             }
         }
@@ -9260,12 +9661,16 @@ return score;
         Catalog.IndexDef index = columnarIndexFor(db, table, sel);
         if (index == null) return fallback.get();
 
-        if (sel.cond() instanceof Expr.Binary eq && eq.op() == Expr.BinaryOp.EQ
-            && eq.left() instanceof Expr.Ident field
-            && index.columns().contains(field.name())
-            && eq.right() instanceof Expr.Literal lit) {
-            String col = field.name();
-            AxonValue value = lit.value();
+        Equality eq = indexEquality(sel);
+        if (eq != null && index.columns().contains(eq.column())) {
+            String col = eq.column();
+            AxonValue value = eq.value();
+            List<String> starts = com.axonbase.core.storage.ColumnarIndex.equalityPrefixes(
+                db.ns(), db.db(), table, index.name(), col, value);
+            // com mais de um começo de chave (número e texto numérico) a ordem das entradas não é a da tabela:
+            // parar cedo daria outras linhas no LIMIT
+            Window early = starts.size() > 1 ? null : window;
+            Set<String> seen = new java.util.HashSet<>();
             List<Document> docs = new ArrayList<>();
             boolean[] found = {false};
             boolean[] unreadable = {false};
@@ -9283,23 +9688,23 @@ return score;
                 if (com.axonbase.core.storage.ColumnarIndex.certainlyDiffers(entry.value(), value)) {
                     return true;
                 }
-                Document doc = loadDoc(db, new RecordId(table, parseKey(entry.rowKey())));
+                Document doc = seen.add(entry.rowKey())
+                    ? loadDoc(db, new RecordId(table, parseKey(entry.rowKey()))) : null;
                 if (doc == null) {
                     return true;
                 }
                 found[0] = true;
-                if (window == null) {
+                if (early == null) {
                     docs.add(doc);
                     return true;
                 }
-                if (window.accepts().test(doc)) {
+                if (early.accepts().test(doc)) {
                     docs.add(doc);
                 }
-                full[0] = docs.size() >= window.wanted();
+                full[0] = docs.size() >= early.wanted();
                 return !full[0];
             };
-            for (String start : com.axonbase.core.storage.ColumnarIndex.equalityPrefixes(
-                    db.ns(), db.db(), table, index.name(), col, value)) {
+            for (String start : starts) {
                 records(db).scanEntries(start, visit);
                 if (full[0] || unreadable[0]) {
                     break;
@@ -9307,7 +9712,12 @@ return score;
             }
             // vale a varredura quando nenhuma linha tem o valor no índice ou há entrada sem conteúdo (índice criado
             // antes da 0.7.0); linhas que o WHERE descarta valem como resposta vazia
-            return unreadable[0] || !found[0] ? fallback.get() : docs;
+            if (unreadable[0] || !found[0]) {
+                return fallback.get();
+            }
+            // a mesma ordem da varredura
+            docs.sort(Comparator.comparing(d -> d.id().storageKey(db.ns(), db.db())));
+            return docs;
         }
 
         return fallback.get();

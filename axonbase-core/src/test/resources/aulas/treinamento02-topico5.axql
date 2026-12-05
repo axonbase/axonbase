@@ -1,0 +1,86 @@
+-- Preparo do banco de dados t5
+REMOVE TABLE pedido;
+REMOVE TABLE cliente;
+REMOVE TABLE produto;
+-- Dados da loja
+CREATE cliente:ana CONTENT {nome: 'Ana', email: 'ana@loja.com', cidade: 'Recife'};
+CREATE cliente:bruno CONTENT {nome: 'Bruno', email: 'bruno@loja.com', cidade: 'Natal'};
+CREATE cliente:carla CONTENT {nome: 'Carla', email: 'carla@loja.com', cidade: 'Recife'};
+CREATE produto:cafe CONTENT {nome: 'Café', preco: 32, categoria: 'bebidas', estoque: 40};
+CREATE produto:caneca CONTENT {nome: 'Caneca', preco: 45, categoria: 'acessorios', estoque: 15};
+CREATE produto:filtro CONTENT {nome: 'Filtro', preco: 12, categoria: 'acessorios', estoque: 200};
+CREATE pedido:1 CONTENT {cliente: cliente:ana, total: 120, status: 'pago', criado: d"2026-11-02T13:10:00Z"};
+CREATE pedido:2 CONTENT {cliente: cliente:bruno, total: 45, status: 'pago', criado: d"2026-11-02T18:40:00Z"};
+CREATE pedido:3 CONTENT {cliente: cliente:ana, total: 80, status: 'cancelado', criado: d"2026-11-03T01:30:00Z"};
+CREATE pedido:4 CONTENT {cliente: cliente:carla, total: 200, status: 'pago', criado: d"2026-11-03T14:05:00Z"};
+CREATE pedido:5 CONTENT {cliente: cliente:ana, total: 60, status: 'pendente', criado: d"2026-11-03T22:15:00Z"};
+CREATE pedido:6 CONTENT {cliente: cliente:bruno, total: 150, status: 'pago', criado: d"2026-11-04T02:20:00Z"};
+CREATE pedido:7 CONTENT {cliente: cliente:carla, total: 32, status: 'pago', criado: d"2026-11-04T16:00:00Z"};
+SELECT * FROM pedido ORDER BY criado;
+-- Aula 5.1
+SELECT count() FROM pedido;
+SELECT count(), sum(total), avg(total), min(total), max(total) FROM pedido;
+SELECT count() AS pedidos, sum(total) AS faturado, avg(total) AS ticket FROM pedido WHERE status = 'pago';
+SELECT VALUE count() FROM pedido;
+SELECT count(), sum(total), avg(total), min(total), max(total) FROM pedido WHERE status = 'estornado';
+SELECT min(criado) AS primeiro, max(criado) AS ultimo FROM pedido;
+CREATE pedido:8 CONTENT {cliente: cliente:carla, status: 'pendente', criado: d"2026-11-04T17:00:00Z"};
+SELECT count() AS linhas, count(total) AS arg, sum(total) AS soma, avg(total) AS media, min(total) AS menor FROM pedido;
+DELETE pedido:8;
+SELECT sum(total) / count() AS conta FROM pedido;
+SELECT status, sum(total) FROM pedido;
+SELECT math::sum(total) AS soma, math::mean(total) AS media FROM pedido;
+-- Aula 5.2
+SELECT status, count() AS pedidos, sum(total) AS valor FROM pedido GROUP BY status;
+SELECT status, count() AS pedidos, sum(total) AS valor FROM pedido GROUP ALL;
+SELECT count() AS pedidos, sum(total) AS valor FROM pedido GROUP ALL;
+SELECT count() AS pedidos FROM pedido GROUP BY status;
+SELECT cliente, status, count() AS pedidos, sum(total) AS valor FROM pedido GROUP BY cliente, status;
+SELECT cliente.cidade AS cidade, count() AS pedidos, sum(total) AS valor FROM pedido GROUP BY cidade;
+SELECT cliente, total, count() AS pedidos FROM pedido GROUP BY cliente;
+SELECT status, count() AS pedidos FROM pedido WHERE status = 'estornado' GROUP BY status;
+SELECT count() AS pedidos FROM pedido WHERE status = 'estornado' GROUP ALL;
+-- Aula 5.3
+SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente;
+SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente HAVING valor > 200;
+SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente HAVING sum(total) > 200;
+SELECT cliente, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY cliente HAVING valor > 200;
+SELECT cliente, count() AS pedidos FROM pedido GROUP BY cliente HAVING count() >= 3;
+SELECT cliente, sum(total) AS valor FROM pedido WHERE sum(total) > 200 GROUP BY cliente;
+SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente HAVING status = 'pago';
+SELECT cliente, sum(total) AS valor FROM pedido HAVING valor > 200;
+SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente ORDER BY valor DESC;
+SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente ORDER BY valor DESC LIMIT 2;
+SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente ORDER BY valor DESC LIMIT 2 START 1;
+SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente ORDER BY valor DESC START 1 LIMIT 1;
+SELECT count() AS pedidos FROM pedido GROUP ALL HAVING pedidos > 100;
+-- Aula 5.4
+SELECT status FROM pedido;
+SELECT DISTINCT status FROM pedido;
+SELECT status FROM pedido GROUP BY status;
+SELECT status, count() AS pedidos FROM pedido GROUP BY status ORDER BY status;
+SELECT count(DISTINCT cliente) AS clientes FROM pedido;
+SELECT count(cliente) AS clientes FROM pedido;
+SELECT status, count() AS pedidos, count(DISTINCT cliente) AS clientes FROM pedido GROUP BY status ORDER BY status;
+SELECT VALUE status FROM pedido;
+RETURN array::distinct((SELECT VALUE status FROM pedido));
+SELECT cliente, status FROM pedido GROUP BY cliente, status ORDER BY cliente, status;
+CREATE pedido:8 CONTENT {cliente: cliente:carla, total: 10, criado: d"2026-11-04T17:00:00Z"};
+SELECT count(DISTINCT status) AS situacoes FROM pedido;
+SELECT status, count() AS pedidos FROM pedido GROUP BY status ORDER BY status;
+DELETE pedido:8;
+-- Aula 5.5
+SELECT time::floor(criado, '1d') AS dia, count() AS pedidos, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY dia ORDER BY dia;
+SELECT id, criado, time::floor(criado, '1d') AS dia_utc, time::floor(criado, '1d', 'America/Sao_Paulo') AS dia_sp FROM pedido ORDER BY criado;
+SELECT time::floor(criado, '1d', 'America/Sao_Paulo') AS dia, count() AS pedidos, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY dia ORDER BY dia;
+SELECT time::day(criado, 'America/Sao_Paulo') AS dia, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY dia ORDER BY dia;
+SELECT time::hour(criado, 'America/Sao_Paulo') AS hora, count() AS pedidos FROM pedido GROUP BY hora ORDER BY hora;
+SELECT time::floor(criado, '12h', 'America/Sao_Paulo') AS turno, count() AS pedidos, sum(total) AS valor FROM pedido GROUP BY turno ORDER BY turno;
+SELECT time::floor(criado, '1d', 'America/Sao_Paulo') AS dia, cliente.cidade AS cidade, count() AS pedidos, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY dia, cidade ORDER BY dia, cidade;
+SELECT time::floor(criado, '1d', 'America/Sao_Paulo') AS dia, sum(total) AS valor FROM pedido WHERE status = 'pago' AND criado >= d"2026-11-02T03:00:00Z" AND criado < d"2026-11-04T03:00:00Z" GROUP BY dia ORDER BY dia;
+SELECT time::floor(criado, '1d', 'America/Sao_Paulo') AS dia, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY dia HAVING valor > 100 ORDER BY dia;
+SELECT time::floor(criado, '1w') AS semana FROM pedido;
+SELECT time::floor(criado, '1d', 'Brasil/Recife') AS dia FROM pedido;
+SELECT time::floor(criado, '1d', '-03:00') AS dia, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY dia ORDER BY dia;
+-- Relatorio diario completo (aula 5.5)
+SELECT time::floor(criado, '1d', 'America/Sao_Paulo') AS dia, count() AS pedidos, count(DISTINCT cliente) AS clientes, sum(total) AS valor, avg(total) AS ticket FROM pedido WHERE status = 'pago' GROUP BY dia ORDER BY dia;

@@ -3,6 +3,7 @@ package com.axonbase.core.cluster;
 import com.axonbase.core.hlc.HlcTimestamp;
 import com.axonbase.core.hlc.HybridClock;
 import com.axonbase.core.storage.MemoryBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Cluster: carimbo do relógio híbrido na replicação")
+@Tag("lento")
 class ClusterClockTest {
 
     /** Relógios dos nós em relação à hora real: um certo, um 300 ms adiantado e um 300 ms atrasado. */

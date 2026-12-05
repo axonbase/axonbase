@@ -1,7 +1,9 @@
 package com.axonbase.core.cluster;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import java.net.InetSocketAddress;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+@Tag("lento")
 class TcpRaftServerTest {
  @Test void transmiteAppendEntriesPorTcp() throws Exception {
   try(var server=new TcpRaftServer(0, request -> new RaftWire.Response(request.term(), request.type()==RaftWire.APPEND, request.index()))) {

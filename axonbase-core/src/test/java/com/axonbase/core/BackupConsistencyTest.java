@@ -3,6 +3,7 @@ package com.axonbase.core;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.storage.MemoryBackend;
 import com.axonbase.core.storage.RocksDbBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * UNIQUE e COLUMNAR) rodam em paralelo precisam restaurar coerentes, sem exceção.
  */
 @DisplayName("Backup sob escrita concorrente restaura registros e índices coerentes (RocksDB)")
+@Tag("lento")
 class BackupConsistencyTest {
 
     private static final String REC = "test\0dev\0p\0n";

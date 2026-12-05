@@ -9,6 +9,7 @@ import com.axonbase.core.hlc.HlcTimestamp;
 import com.axonbase.core.partition.cold.FileSystemColdStore;
 import com.axonbase.core.storage.PhysicalBackups;
 import com.axonbase.core.storage.RocksDbBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** E4, fatia 4: backups referenciam os objetos frios, bloqueiam a retenção deles e o restore os confere. */
 @DisplayName("Backups com camada fria")
+@Tag("lento")
 class ColdBackupTest {
 
     @TempDir

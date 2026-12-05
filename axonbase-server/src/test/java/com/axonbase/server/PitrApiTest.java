@@ -7,6 +7,7 @@ import com.axonbase.core.journal.PitrJournal;
 import com.axonbase.core.storage.RocksDbBackend;
 import com.axonbase.value.AxonJson;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Restauração a um instante e transferência do journal pela API administrativa")
+@Tag("lento")
 class PitrApiTest {
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();

@@ -1,5 +1,6 @@
 package com.axonbase.core.engine;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -13,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Células H3: caminho hierárquico e alcance dos descendentes")
+@Tag("lento")
 class H3CellsTest {
 
     private static List<Long> allCells(int resolution) {

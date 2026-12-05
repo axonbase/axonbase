@@ -1,0 +1,81 @@
+-- Preparação: a loja
+CREATE cliente:ana SET nome='Ana', email='ana@loja.com', cidade='Recife';
+CREATE cliente:bruno SET nome='Bruno', email='bruno@loja.com', cidade='Natal', indicado=cliente:ana;
+CREATE cliente:carla SET nome='Carla', email='carla@loja.com', cidade='Olinda';
+CREATE produto:cafe SET nome='Café', preco=18.5, categoria='bebidas', estoque=10;
+CREATE produto:caneca SET nome='Caneca', preco=30, categoria='casa', estoque=4;
+CREATE produto:filtro SET nome='Filtro', preco=12, categoria='bebidas', estoque=5;
+CREATE pedido:1 SET cliente=cliente:ana, email='ana@loja.com', total=48.5, status='novo';
+CREATE pedido:2 SET cliente=cliente:ana, email='ana@loja.com', total=12, status='pago';
+CREATE pedido:3 SET cliente=cliente:bruno, email='bruno@loja.com', total=30, status='pago';
+-- Aula 1.1: Junções
+SELECT * FROM cliente JOIN pedido ON cliente.email = pedido.email;
+SELECT c.nome AS nome, p.total AS total FROM cliente c JOIN pedido p ON c.email = p.email;
+SELECT c.nome, p.total FROM cliente c JOIN pedido p ON c.email = p.email WHERE c.nome = 'Ana';
+SELECT c.nome, p.total FROM cliente c JOIN pedido p ON c.email = p.email WHERE p.status = 'pago';
+SELECT c.nome, p.total FROM pedido p JOIN cliente c ON p.email = c.email WHERE p.status = 'pago';
+SELECT c.nome AS nome, p.total AS total FROM cliente c JOIN pedido p ON c.email = p.email ORDER BY p.total;
+SELECT c.nome, p.total FROM cliente c JOIN pedido p ON p.email = c.email;
+SELECT c.nome, total FROM cliente c JOIN pedido p ON c.email = p.email;
+SELECT cliente.nome, pedido.total FROM cliente LEFT JOIN pedido ON cliente.email = pedido.email;
+SELECT * FROM pedido JOIN cliente ON pedido.cliente = cliente.id;
+-- Aula 1.2: Ligações entre registros
+SELECT * FROM pedido:1;
+SELECT id, total, cliente.nome FROM pedido;
+SELECT id, cliente.nome AS nome, cliente.cidade AS cidade FROM pedido;
+SELECT * FROM pedido:3 FETCH cliente;
+SELECT id, total FROM pedido WHERE cliente.nome = 'Ana';
+SELECT id, cliente.indicado.nome AS indicado_por FROM pedido:3;
+UPDATE cliente:carla SET favoritos=[produto:cafe, produto:filtro];
+SELECT nome, favoritos FROM cliente:carla FETCH favoritos;
+CREATE pedido:4 SET cliente='cliente:ana', total=7;
+SELECT id, cliente.nome FROM pedido:4;
+CREATE pedido:5 SET cliente=cliente:ninguem, total=1;
+SELECT id, cliente, cliente.nome FROM pedido:5;
+SELECT * FROM pedido:5 FETCH cliente;
+-- Aula 1.3: Arestas e travessias
+RELATE cliente:ana->segue->cliente:bruno;
+RELATE cliente:bruno->segue->cliente:carla;
+RELATE cliente:bruno->segue->cliente:ana;
+RELATE cliente:carla->segue->cliente:ana;
+RELATE cliente:ana->comprou->produto:cafe SET quantidade=2;
+SELECT ->segue->cliente AS segue FROM cliente:ana;
+SELECT <-segue<-cliente AS seguidores FROM cliente:ana;
+SELECT <-segue<-cliente.nome AS seguidores FROM cliente:ana;
+SELECT nome, ->segue->cliente AS segue FROM cliente;
+SELECT ->comprou->produto.nome AS produtos FROM cliente:ana;
+SELECT ->comprou.quantidade AS quantidade FROM cliente:ana;
+SELECT ->comprou->produto AS produtos FROM cliente:ana FETCH produtos;
+SELECT <->segue<->cliente AS ligados FROM cliente:carla;
+SELECT * FROM segue;
+-- Aula 1.4: Travessias encadeadas
+SELECT ->segue->cliente->segue->cliente AS amigos_de_amigos FROM cliente:ana;
+SELECT ->segue->cliente->segue->cliente.nome AS nomes FROM cliente:ana;
+SELECT ->segue->cliente->segue->cliente->segue->cliente AS tres_saltos FROM cliente:ana;
+SELECT ->segue->cliente<-segue<-cliente AS vai_e_volta FROM cliente:ana;
+SELECT ->segue->cliente->comprou->produto AS produtos FROM cliente:carla;
+SELECT nome FROM cliente WHERE <-segue<-cliente CONTAINS cliente:bruno;
+-- Aula 1.4: amigos de amigos com junção (tabelas comuns)
+CREATE ida:1 SET de='ana', meio='bruno';
+CREATE volta:1 SET origem='bruno', para='carla';
+CREATE volta:2 SET origem='bruno', para='ana';
+SELECT ida.de, volta.para FROM ida JOIN volta ON ida.meio = volta.origem;
+CREATE amizade:1 SET de='ana', para='bruno';
+CREATE amizade:2 SET de='bruno', para='carla';
+SELECT a.de, b.para FROM amizade a JOIN amizade b ON a.para = b.de;
+-- Aula 1.5: caminho entre dois registros
+RETURN graph::path(cliente:ana, cliente:carla, 'segue', 5);
+RETURN graph::trail(cliente:ana, cliente:carla, 'segue', 5);
+RETURN graph::connected(cliente:ana, cliente:carla, 'segue', 5);
+RETURN graph::connected(cliente:ana, cliente:carla, 'segue', 1);
+RETURN graph::path(cliente:ana, cliente:carla, 'segue', 1);
+RETURN graph::path(cliente:ana, cliente:carla, 'segue', 5, 'in');
+RETURN graph::path(cliente:ana, cliente:carla, null, 5, 'both');
+-- Aula 1.5: removendo
+UNRELATE cliente:ana->segue->cliente:bruno;
+UNRELATE cliente:ana->segue->cliente:bruno;
+RETURN graph::path(cliente:ana, cliente:carla, 'segue', 5);
+UNRELATE cliente:bruno->segue;
+SELECT ->segue->cliente AS segue FROM cliente:bruno;
+DELETE cliente:carla;
+SELECT <-segue<-cliente AS seguidores FROM cliente:ana;
