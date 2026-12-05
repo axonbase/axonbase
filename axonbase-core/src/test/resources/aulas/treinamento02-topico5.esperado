@@ -1,0 +1,156 @@
+> REMOVE TABLE pedido;
+ERRO tabela não definida: pedido
+> REMOVE TABLE cliente;
+ERRO tabela não definida: cliente
+> REMOVE TABLE produto;
+ERRO tabela não definida: produto
+> CREATE cliente:ana CONTENT {nome: 'Ana', email: 'ana@loja.com', cidade: 'Recife'};
+[{"nome":"Ana","email":"ana@loja.com","cidade":"Recife","id":"cliente:ana"}]
+> CREATE cliente:bruno CONTENT {nome: 'Bruno', email: 'bruno@loja.com', cidade: 'Natal'};
+[{"nome":"Bruno","email":"bruno@loja.com","cidade":"Natal","id":"cliente:bruno"}]
+> CREATE cliente:carla CONTENT {nome: 'Carla', email: 'carla@loja.com', cidade: 'Recife'};
+[{"nome":"Carla","email":"carla@loja.com","cidade":"Recife","id":"cliente:carla"}]
+> CREATE produto:cafe CONTENT {nome: 'Café', preco: 32, categoria: 'bebidas', estoque: 40};
+[{"nome":"Café","preco":32,"categoria":"bebidas","estoque":40,"id":"produto:cafe"}]
+> CREATE produto:caneca CONTENT {nome: 'Caneca', preco: 45, categoria: 'acessorios', estoque: 15};
+[{"nome":"Caneca","preco":45,"categoria":"acessorios","estoque":15,"id":"produto:caneca"}]
+> CREATE produto:filtro CONTENT {nome: 'Filtro', preco: 12, categoria: 'acessorios', estoque: 200};
+[{"nome":"Filtro","preco":12,"categoria":"acessorios","estoque":200,"id":"produto:filtro"}]
+> CREATE pedido:1 CONTENT {cliente: cliente:ana, total: 120, status: 'pago', criado: d"2026-11-02T13:10:00Z"};
+[{"cliente":"cliente:ana","total":120,"status":"pago","criado":{"$datetime":"2026-11-02T13:10:00Z"},"id":"pedido:1"}]
+> CREATE pedido:2 CONTENT {cliente: cliente:bruno, total: 45, status: 'pago', criado: d"2026-11-02T18:40:00Z"};
+[{"cliente":"cliente:bruno","total":45,"status":"pago","criado":{"$datetime":"2026-11-02T18:40:00Z"},"id":"pedido:2"}]
+> CREATE pedido:3 CONTENT {cliente: cliente:ana, total: 80, status: 'cancelado', criado: d"2026-11-03T01:30:00Z"};
+[{"cliente":"cliente:ana","total":80,"status":"cancelado","criado":{"$datetime":"2026-11-03T01:30:00Z"},"id":"pedido:3"}]
+> CREATE pedido:4 CONTENT {cliente: cliente:carla, total: 200, status: 'pago', criado: d"2026-11-03T14:05:00Z"};
+[{"cliente":"cliente:carla","total":200,"status":"pago","criado":{"$datetime":"2026-11-03T14:05:00Z"},"id":"pedido:4"}]
+> CREATE pedido:5 CONTENT {cliente: cliente:ana, total: 60, status: 'pendente', criado: d"2026-11-03T22:15:00Z"};
+[{"cliente":"cliente:ana","total":60,"status":"pendente","criado":{"$datetime":"2026-11-03T22:15:00Z"},"id":"pedido:5"}]
+> CREATE pedido:6 CONTENT {cliente: cliente:bruno, total: 150, status: 'pago', criado: d"2026-11-04T02:20:00Z"};
+[{"cliente":"cliente:bruno","total":150,"status":"pago","criado":{"$datetime":"2026-11-04T02:20:00Z"},"id":"pedido:6"}]
+> CREATE pedido:7 CONTENT {cliente: cliente:carla, total: 32, status: 'pago', criado: d"2026-11-04T16:00:00Z"};
+[{"cliente":"cliente:carla","total":32,"status":"pago","criado":{"$datetime":"2026-11-04T16:00:00Z"},"id":"pedido:7"}]
+> SELECT * FROM pedido ORDER BY criado;
+[{"cliente":"cliente:ana","total":120,"status":"pago","criado":{"$datetime":"2026-11-02T13:10:00Z"},"id":"pedido:1"},{"cliente":"cliente:bruno","total":45,"status":"pago","criado":{"$datetime":"2026-11-02T18:40:00Z"},"id":"pedido:2"},{"cliente":"cliente:ana","total":80,"status":"cancelado","criado":{"$datetime":"2026-11-03T01:30:00Z"},"id":"pedido:3"},{"cliente":"cliente:carla","total":200,"status":"pago","criado":{"$datetime":"2026-11-03T14:05:00Z"},"id":"pedido:4"},{"cliente":"cliente:ana","total":60,"status":"pendente","criado":{"$datetime":"2026-11-03T22:15:00Z"},"id":"pedido:5"},{"cliente":"cliente:bruno","total":150,"status":"pago","criado":{"$datetime":"2026-11-04T02:20:00Z"},"id":"pedido:6"},{"cliente":"cliente:carla","total":32,"status":"pago","criado":{"$datetime":"2026-11-04T16:00:00Z"},"id":"pedido:7"}]
+> SELECT count() FROM pedido;
+[{"count":7}]
+> SELECT count(), sum(total), avg(total), min(total), max(total) FROM pedido;
+[{"count":7,"sum":687,"avg":{"$decimal":"98.1428571429"},"min":32,"max":200}]
+> SELECT count() AS pedidos, sum(total) AS faturado, avg(total) AS ticket FROM pedido WHERE status = 'pago';
+[{"pedidos":5,"faturado":547,"ticket":{"$decimal":"109.4"}}]
+> SELECT VALUE count() FROM pedido;
+7
+> SELECT count(), sum(total), avg(total), min(total), max(total) FROM pedido WHERE status = 'estornado';
+[{"count":0,"sum":0,"avg":null,"min":null,"max":null}]
+> SELECT min(criado) AS primeiro, max(criado) AS ultimo FROM pedido;
+[{"primeiro":{"$datetime":"2026-11-02T13:10:00Z"},"ultimo":{"$datetime":"2026-11-04T16:00:00Z"}}]
+> CREATE pedido:8 CONTENT {cliente: cliente:carla, status: 'pendente', criado: d"2026-11-04T17:00:00Z"};
+[{"cliente":"cliente:carla","status":"pendente","criado":{"$datetime":"2026-11-04T17:00:00Z"},"id":"pedido:8"}]
+> SELECT count() AS linhas, count(total) AS arg, sum(total) AS soma, avg(total) AS media, min(total) AS menor FROM pedido;
+[{"linhas":8,"arg":8,"soma":687,"media":{"$decimal":"98.1428571429"},"menor":32}]
+> DELETE pedido:8;
+[]
+> SELECT sum(total) / count() AS conta FROM pedido;
+[{"conta":{"$decimal":"98.1428571429"}}]
+> SELECT status, sum(total) FROM pedido;
+ERRO o campo 'status' não está agregado nem no GROUP BY
+> SELECT math::sum(total) AS soma, math::mean(total) AS media FROM pedido;
+[{"soma":120,"media":120},{"soma":45,"media":45},{"soma":80,"media":80},{"soma":200,"media":200},{"soma":60,"media":60},{"soma":150,"media":150},{"soma":32,"media":32}]
+> SELECT status, count() AS pedidos, sum(total) AS valor FROM pedido GROUP BY status;
+[{"status":"pago","pedidos":5,"valor":547},{"status":"cancelado","pedidos":1,"valor":80},{"status":"pendente","pedidos":1,"valor":60}]
+> SELECT status, count() AS pedidos, sum(total) AS valor FROM pedido GROUP ALL;
+ERRO o campo 'status' não está agregado nem no GROUP BY
+> SELECT count() AS pedidos, sum(total) AS valor FROM pedido GROUP ALL;
+[{"pedidos":7,"valor":687}]
+> SELECT count() AS pedidos FROM pedido GROUP BY status;
+[{"group.0":"pago","pedidos":5},{"group.0":"cancelado","pedidos":1},{"group.0":"pendente","pedidos":1}]
+> SELECT cliente, status, count() AS pedidos, sum(total) AS valor FROM pedido GROUP BY cliente, status;
+[{"cliente":"cliente:ana","status":"pago","pedidos":1,"valor":120},{"cliente":"cliente:bruno","status":"pago","pedidos":2,"valor":195},{"cliente":"cliente:ana","status":"cancelado","pedidos":1,"valor":80},{"cliente":"cliente:carla","status":"pago","pedidos":2,"valor":232},{"cliente":"cliente:ana","status":"pendente","pedidos":1,"valor":60}]
+> SELECT cliente.cidade AS cidade, count() AS pedidos, sum(total) AS valor FROM pedido GROUP BY cidade;
+[{"cidade":"Recife","pedidos":5,"valor":492},{"cidade":"Natal","pedidos":2,"valor":195}]
+> SELECT cliente, total, count() AS pedidos FROM pedido GROUP BY cliente;
+[{"cliente":"cliente:ana","total":120,"pedidos":3},{"cliente":"cliente:bruno","total":45,"pedidos":2},{"cliente":"cliente:carla","total":200,"pedidos":2}]
+> SELECT status, count() AS pedidos FROM pedido WHERE status = 'estornado' GROUP BY status;
+[]
+> SELECT count() AS pedidos FROM pedido WHERE status = 'estornado' GROUP ALL;
+[{"pedidos":0}]
+> SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente;
+[{"cliente":"cliente:ana","valor":260},{"cliente":"cliente:bruno","valor":195},{"cliente":"cliente:carla","valor":232}]
+> SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente HAVING valor > 200;
+[{"cliente":"cliente:ana","valor":260},{"cliente":"cliente:carla","valor":232}]
+> SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente HAVING sum(total) > 200;
+[{"cliente":"cliente:ana","valor":260},{"cliente":"cliente:carla","valor":232}]
+> SELECT cliente, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY cliente HAVING valor > 200;
+[{"cliente":"cliente:carla","valor":232}]
+> SELECT cliente, count() AS pedidos FROM pedido GROUP BY cliente HAVING count() >= 3;
+[{"cliente":"cliente:ana","pedidos":3}]
+> SELECT cliente, sum(total) AS valor FROM pedido WHERE sum(total) > 200 GROUP BY cliente;
+ERRO agregação não é permitida no WHERE. Use GROUP BY ou GROUP ALL com HAVING
+> SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente HAVING status = 'pago';
+ERRO HAVING só pode usar agregados e colunas agrupadas ('status' não está agrupada). Para filtrar registros use WHERE
+> SELECT cliente, sum(total) AS valor FROM pedido HAVING valor > 200;
+ERRO HAVING exige GROUP BY ou GROUP ALL
+> SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente ORDER BY valor DESC;
+[{"cliente":"cliente:ana","valor":260},{"cliente":"cliente:carla","valor":232},{"cliente":"cliente:bruno","valor":195}]
+> SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente ORDER BY valor DESC LIMIT 2;
+[{"cliente":"cliente:ana","valor":260},{"cliente":"cliente:carla","valor":232}]
+> SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente ORDER BY valor DESC LIMIT 2 START 1;
+[{"cliente":"cliente:carla","valor":232},{"cliente":"cliente:bruno","valor":195}]
+> SELECT cliente, sum(total) AS valor FROM pedido GROUP BY cliente ORDER BY valor DESC START 1 LIMIT 1;
+[{"cliente":"cliente:carla","valor":232}]
+> SELECT count() AS pedidos FROM pedido GROUP ALL HAVING pedidos > 100;
+[]
+> SELECT status FROM pedido;
+[{"status":"pago"},{"status":"pago"},{"status":"cancelado"},{"status":"pago"},{"status":"pendente"},{"status":"pago"},{"status":"pago"}]
+> SELECT DISTINCT status FROM pedido;
+ERRO SELECT esperava FROM
+> SELECT status FROM pedido GROUP BY status;
+[{"status":"pago"},{"status":"cancelado"},{"status":"pendente"}]
+> SELECT status, count() AS pedidos FROM pedido GROUP BY status ORDER BY status;
+[{"status":"cancelado","pedidos":1},{"status":"pago","pedidos":5},{"status":"pendente","pedidos":1}]
+> SELECT count(DISTINCT cliente) AS clientes FROM pedido;
+[{"clientes":3}]
+> SELECT count(cliente) AS clientes FROM pedido;
+[{"clientes":7}]
+> SELECT status, count() AS pedidos, count(DISTINCT cliente) AS clientes FROM pedido GROUP BY status ORDER BY status;
+[{"status":"cancelado","pedidos":1,"clientes":1},{"status":"pago","pedidos":5,"clientes":3},{"status":"pendente","pedidos":1,"clientes":1}]
+> SELECT VALUE status FROM pedido;
+["pago","pago","cancelado","pago","pendente","pago","pago"]
+> RETURN array::distinct((SELECT VALUE status FROM pedido));
+["pago","cancelado","pendente"]
+> SELECT cliente, status FROM pedido GROUP BY cliente, status ORDER BY cliente, status;
+[{"cliente":"cliente:ana","status":"cancelado"},{"cliente":"cliente:ana","status":"pago"},{"cliente":"cliente:ana","status":"pendente"},{"cliente":"cliente:bruno","status":"pago"},{"cliente":"cliente:carla","status":"pago"}]
+> CREATE pedido:8 CONTENT {cliente: cliente:carla, total: 10, criado: d"2026-11-04T17:00:00Z"};
+[{"cliente":"cliente:carla","total":10,"criado":{"$datetime":"2026-11-04T17:00:00Z"},"id":"pedido:8"}]
+> SELECT count(DISTINCT status) AS situacoes FROM pedido;
+[{"situacoes":3}]
+> SELECT status, count() AS pedidos FROM pedido GROUP BY status ORDER BY status;
+[{"status":null,"pedidos":1},{"status":"cancelado","pedidos":1},{"status":"pago","pedidos":5},{"status":"pendente","pedidos":1}]
+> DELETE pedido:8;
+[]
+> SELECT time::floor(criado, '1d') AS dia, count() AS pedidos, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY dia ORDER BY dia;
+[{"dia":{"$datetime":"2026-11-02T00:00:00Z"},"pedidos":2,"valor":165},{"dia":{"$datetime":"2026-11-03T00:00:00Z"},"pedidos":1,"valor":200},{"dia":{"$datetime":"2026-11-04T00:00:00Z"},"pedidos":2,"valor":182}]
+> SELECT id, criado, time::floor(criado, '1d') AS dia_utc, time::floor(criado, '1d', 'America/Sao_Paulo') AS dia_sp FROM pedido ORDER BY criado;
+[{"id":"pedido:1","criado":{"$datetime":"2026-11-02T13:10:00Z"},"dia_utc":{"$datetime":"2026-11-02T00:00:00Z"},"dia_sp":{"$datetime":"2026-11-02T03:00:00Z"}},{"id":"pedido:2","criado":{"$datetime":"2026-11-02T18:40:00Z"},"dia_utc":{"$datetime":"2026-11-02T00:00:00Z"},"dia_sp":{"$datetime":"2026-11-02T03:00:00Z"}},{"id":"pedido:3","criado":{"$datetime":"2026-11-03T01:30:00Z"},"dia_utc":{"$datetime":"2026-11-03T00:00:00Z"},"dia_sp":{"$datetime":"2026-11-02T03:00:00Z"}},{"id":"pedido:4","criado":{"$datetime":"2026-11-03T14:05:00Z"},"dia_utc":{"$datetime":"2026-11-03T00:00:00Z"},"dia_sp":{"$datetime":"2026-11-03T03:00:00Z"}},{"id":"pedido:5","criado":{"$datetime":"2026-11-03T22:15:00Z"},"dia_utc":{"$datetime":"2026-11-03T00:00:00Z"},"dia_sp":{"$datetime":"2026-11-03T03:00:00Z"}},{"id":"pedido:6","criado":{"$datetime":"2026-11-04T02:20:00Z"},"dia_utc":{"$datetime":"2026-11-04T00:00:00Z"},"dia_sp":{"$datetime":"2026-11-03T03:00:00Z"}},{"id":"pedido:7","criado":{"$datetime":"2026-11-04T16:00:00Z"},"dia_utc":{"$datetime":"2026-11-04T00:00:00Z"},"dia_sp":{"$datetime":"2026-11-04T03:00:00Z"}}]
+> SELECT time::floor(criado, '1d', 'America/Sao_Paulo') AS dia, count() AS pedidos, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY dia ORDER BY dia;
+[{"dia":{"$datetime":"2026-11-02T03:00:00Z"},"pedidos":2,"valor":165},{"dia":{"$datetime":"2026-11-03T03:00:00Z"},"pedidos":2,"valor":350},{"dia":{"$datetime":"2026-11-04T03:00:00Z"},"pedidos":1,"valor":32}]
+> SELECT time::day(criado, 'America/Sao_Paulo') AS dia, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY dia ORDER BY dia;
+[{"dia":2,"valor":165},{"dia":3,"valor":350},{"dia":4,"valor":32}]
+> SELECT time::hour(criado, 'America/Sao_Paulo') AS hora, count() AS pedidos FROM pedido GROUP BY hora ORDER BY hora;
+[{"hora":10,"pedidos":1},{"hora":11,"pedidos":1},{"hora":13,"pedidos":1},{"hora":15,"pedidos":1},{"hora":19,"pedidos":1},{"hora":22,"pedidos":1},{"hora":23,"pedidos":1}]
+> SELECT time::floor(criado, '12h', 'America/Sao_Paulo') AS turno, count() AS pedidos, sum(total) AS valor FROM pedido GROUP BY turno ORDER BY turno;
+[{"turno":{"$datetime":"2026-11-02T03:00:00Z"},"pedidos":1,"valor":120},{"turno":{"$datetime":"2026-11-02T15:00:00Z"},"pedidos":2,"valor":125},{"turno":{"$datetime":"2026-11-03T03:00:00Z"},"pedidos":1,"valor":200},{"turno":{"$datetime":"2026-11-03T15:00:00Z"},"pedidos":2,"valor":210},{"turno":{"$datetime":"2026-11-04T15:00:00Z"},"pedidos":1,"valor":32}]
+> SELECT time::floor(criado, '1d', 'America/Sao_Paulo') AS dia, cliente.cidade AS cidade, count() AS pedidos, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY dia, cidade ORDER BY dia, cidade;
+[{"dia":{"$datetime":"2026-11-02T03:00:00Z"},"cidade":"Natal","pedidos":1,"valor":45},{"dia":{"$datetime":"2026-11-02T03:00:00Z"},"cidade":"Recife","pedidos":1,"valor":120},{"dia":{"$datetime":"2026-11-03T03:00:00Z"},"cidade":"Natal","pedidos":1,"valor":150},{"dia":{"$datetime":"2026-11-03T03:00:00Z"},"cidade":"Recife","pedidos":1,"valor":200},{"dia":{"$datetime":"2026-11-04T03:00:00Z"},"cidade":"Recife","pedidos":1,"valor":32}]
+> SELECT time::floor(criado, '1d', 'America/Sao_Paulo') AS dia, sum(total) AS valor FROM pedido WHERE status = 'pago' AND criado >= d"2026-11-02T03:00:00Z" AND criado < d"2026-11-04T03:00:00Z" GROUP BY dia ORDER BY dia;
+[{"dia":{"$datetime":"2026-11-02T03:00:00Z"},"valor":165},{"dia":{"$datetime":"2026-11-03T03:00:00Z"},"valor":350}]
+> SELECT time::floor(criado, '1d', 'America/Sao_Paulo') AS dia, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY dia HAVING valor > 100 ORDER BY dia;
+[{"dia":{"$datetime":"2026-11-02T03:00:00Z"},"valor":165},{"dia":{"$datetime":"2026-11-03T03:00:00Z"},"valor":350}]
+> SELECT time::floor(criado, '1w') AS semana FROM pedido;
+ERRO duração inválida: 1w (use por exemplo 30s, 10m, 1h ou 1d)
+> SELECT time::floor(criado, '1d', 'Brasil/Recife') AS dia FROM pedido;
+ERRO fuso horário inválido: Brasil/Recife (use por exemplo America/Sao_Paulo ou UTC)
+> SELECT time::floor(criado, '1d', '-03:00') AS dia, sum(total) AS valor FROM pedido WHERE status = 'pago' GROUP BY dia ORDER BY dia;
+[{"dia":{"$datetime":"2026-11-02T03:00:00Z"},"valor":165},{"dia":{"$datetime":"2026-11-03T03:00:00Z"},"valor":350},{"dia":{"$datetime":"2026-11-04T03:00:00Z"},"valor":32}]
+> SELECT time::floor(criado, '1d', 'America/Sao_Paulo') AS dia, count() AS pedidos, count(DISTINCT cliente) AS clientes, sum(total) AS valor, avg(total) AS ticket FROM pedido WHERE status = 'pago' GROUP BY dia ORDER BY dia;
+[{"dia":{"$datetime":"2026-11-02T03:00:00Z"},"pedidos":2,"clientes":2,"valor":165,"ticket":{"$decimal":"82.5"}},{"dia":{"$datetime":"2026-11-03T03:00:00Z"},"pedidos":2,"clientes":2,"valor":350,"ticket":175},{"dia":{"$datetime":"2026-11-04T03:00:00Z"},"pedidos":1,"clientes":1,"valor":32,"ticket":32}]

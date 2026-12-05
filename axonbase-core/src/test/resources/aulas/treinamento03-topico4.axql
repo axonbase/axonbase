@@ -1,0 +1,20 @@
+-- Aula 4.3: Eventos de tabela
+CREATE TABLE produto (nome string, preco decimal, categoria string, estoque int);
+CREATE produto:cafe SET nome='Café', preco=18.5, categoria='bebidas', estoque=10;
+CREATE EVENT historico ON TABLE produto WHEN $event = 'UPDATE' AND $after.estoque != $before.estoque THEN (CREATE movimento SET produto=$value.id, antes=$before.estoque, depois=$after.estoque, acao=$event);
+INFO FOR TABLE produto;
+UPDATE produto:cafe SET estoque=7;
+UPDATE produto:cafe SET nome='Café torrado';
+SELECT produto, antes, depois, acao FROM movimento;
+CREATE EVENT barra ON TABLE produto WHEN $after.estoque < 0 THEN (ERROR 'estoque negativo');
+UPDATE produto:cafe SET estoque=-1;
+SELECT estoque FROM produto:cafe;
+SELECT count() FROM movimento GROUP ALL;
+BEGIN; UPDATE produto:cafe SET estoque=2; CANCEL;
+SELECT count() FROM movimento GROUP ALL;
+DROP EVENT historico ON TABLE produto;
+DROP EVENT historico;
+UPDATE produto:cafe SET estoque=5;
+SELECT count() FROM movimento GROUP ALL;
+DROP EVENT historico;
+INFO FOR TABLE produto;

@@ -1,0 +1,46 @@
+-- Aula 2.1: Para que servem os índices
+CREATE TABLE cliente (nome string, email string, cidade string);
+INSERT INTO cliente (id, nome, email, cidade) VALUES ('ana','Ana','ana@loja.com','Recife'), ('bruno','Bruno','bruno@loja.com','Natal'), ('carla','Carla','carla@loja.com','Recife');
+EXPLAIN ANALYZE SELECT * FROM cliente WHERE email = 'bruno@loja.com';
+CREATE INDEX idx_email ON TABLE cliente COLUMNS email UNIQUE;
+EXPLAIN ANALYZE SELECT * FROM cliente WHERE email = 'bruno@loja.com';
+SELECT * FROM cliente WHERE email = 'bruno@loja.com';
+-- Aula 2.2: Índice UNIQUE
+INFO FOR TABLE cliente;
+CREATE cliente:dani SET nome='Dani', email='ana@loja.com';
+UPDATE cliente:bruno SET email='ana@loja.com';
+INSERT INTO cliente (id, nome, email) VALUES ('edu','Edu','edu@loja.com'), ('fabio','Fábio','ana@loja.com');
+SELECT id FROM cliente;
+CREATE cliente:semmail SET nome='Sem';
+CREATE cliente:semmail2 SET nome='Sem2';
+CREATE cliente:maiusculo SET nome='M', email='ANA@loja.com';
+CREATE INDEX idx_cidade ON TABLE cliente COLUMNS cidade UNIQUE;
+INFO FOR TABLE cliente;
+CREATE TABLE par (a string, b string);
+CREATE INDEX idx_par ON TABLE par COLUMNS a, b UNIQUE;
+CREATE par:1 SET a='x', b='y';
+CREATE par:2 SET a='x', b='y';
+-- Aula 2.4: EXPLAIN e EXPLAIN ANALYZE
+DELETE cliente:semmail;
+DELETE cliente:semmail2;
+DELETE cliente:maiusculo;
+EXPLAIN SELECT * FROM cliente WHERE cidade = 'Recife';
+EXPLAIN ANALYZE SELECT * FROM cliente WHERE cidade = 'Recife';
+EXPLAIN SELECT * FROM cliente WHERE email = 'ana@loja.com';
+EXPLAIN ANALYZE SELECT * FROM cliente WHERE email = 'ana@loja.com';
+EXPLAIN ANALYZE SELECT * FROM cliente WHERE email = 'ninguem@loja.com';
+EXPLAIN SELECT * FROM cliente WHERE email = 'ana@loja.com' AND cidade = 'Recife';
+EXPLAIN SELECT * FROM cliente WHERE email = 'ana@loja.com' OR cidade = 'Natal';
+-- Aula 2.5: Quando o índice é usado
+EXPLAIN SELECT * FROM cliente WHERE 'ana@loja.com' = email;
+EXPLAIN SELECT * FROM cliente WHERE email != 'ana@loja.com';
+EXPLAIN SELECT * FROM cliente WHERE email > 'b';
+EXPLAIN SELECT * FROM cliente WHERE email IN ['ana@loja.com'];
+EXPLAIN SELECT * FROM cliente WHERE string::lowercase(email) = 'ana@loja.com';
+EXPLAIN SELECT * FROM cliente WHERE email = string::lowercase('ANA@loja.com');
+LET $e = 'ana@loja.com'; EXPLAIN SELECT * FROM cliente WHERE email = $e;
+CREATE INDEX idx_cidade_simples ON TABLE cliente COLUMNS cidade;
+EXPLAIN SELECT * FROM cliente WHERE cidade = 'Recife';
+CREATE INDEX idx_cidade_simples ON TABLE cliente COLUMNS nome;
+INFO FOR TABLE cliente;
+EXPLAIN SELECT * FROM par WHERE a = 'x' AND b = 'y';

@@ -1,0 +1,30 @@
+-- Aula 3.1: O ciclo da transação
+CREATE conta:ana SET saldo=100;
+CREATE conta:bruno SET saldo=50;
+BEGIN; UPDATE conta:ana SET saldo = saldo - 30; UPDATE conta:bruno SET saldo = saldo + 30; COMMIT;
+SELECT * FROM conta;
+BEGIN; UPDATE conta:ana SET saldo = saldo - 30; CANCEL;
+SELECT * FROM conta:ana;
+BEGIN; UPDATE conta:ana SET saldo = saldo - 10; ERROR 'parou no meio'; UPDATE conta:bruno SET saldo = saldo + 10; COMMIT;
+SELECT * FROM conta;
+BEGIN; UPDATE conta:ana SET saldo = saldo - 5; CREATE conta:bruno SET saldo=0; COMMIT;
+SELECT * FROM conta;
+UPDATE conta:ana SET saldo = saldo - 1; ERROR 'parou'; UPDATE conta:ana SET saldo = saldo - 1;
+SELECT * FROM conta:ana;
+BEGIN; UPDATE conta:ana SET saldo = 999;
+SELECT * FROM conta:ana;
+COMMIT;
+UPDATE conta:ana SET saldo -= 1;
+-- Aula 3.4: Pontos de salvamento
+BEGIN; UPDATE conta:ana SET saldo = 40; SAVEPOINT s1; UPDATE conta:ana SET saldo = 2; ROLLBACK TO s1; COMMIT;
+SELECT * FROM conta:ana;
+BEGIN; UPDATE conta:ana SET saldo = 41; SAVEPOINT s1; UPDATE conta:ana SET saldo = 2; SAVEPOINT s2; UPDATE conta:ana SET saldo = 3; ROLLBACK TO SAVEPOINT s2; COMMIT;
+SELECT * FROM conta:ana;
+BEGIN; SAVEPOINT s1; CREATE conta:carla SET saldo=1; ROLLBACK TO s1; COMMIT;
+SELECT * FROM conta;
+BEGIN; SAVEPOINT s1; UPDATE conta:ana SET saldo = 6; RELEASE SAVEPOINT s1; COMMIT;
+SELECT * FROM conta:ana;
+BEGIN; SAVEPOINT s1; RELEASE s1; ROLLBACK TO s1; COMMIT;
+BEGIN; SAVEPOINT s1; ROLLBACK TO s1; ROLLBACK TO s1; COMMIT;
+BEGIN; SAVEPOINT s1; SAVEPOINT s2; ROLLBACK TO s1; ROLLBACK TO s2; COMMIT;
+SAVEPOINT fora;

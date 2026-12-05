@@ -1,0 +1,84 @@
+> CREATE TABLE cliente (nome string, email string, cidade string);
+null
+> INSERT INTO cliente (id, nome, email, cidade) VALUES ('ana','Ana','ana@loja.com','Recife'), ('bruno','Bruno','bruno@loja.com','Natal'), ('carla','Carla','carla@loja.com','Recife');
+[{"nome":"Ana","email":"ana@loja.com","cidade":"Recife","id":"cliente:ana"},{"nome":"Bruno","email":"bruno@loja.com","cidade":"Natal","id":"cliente:bruno"},{"nome":"Carla","email":"carla@loja.com","cidade":"Recife","id":"cliente:carla"}]
+> EXPLAIN ANALYZE SELECT * FROM cliente WHERE email = 'bruno@loja.com';
+{"strategy":"FULL_SCAN","table":"cliente","examinedRows":3}
+> CREATE INDEX idx_email ON TABLE cliente COLUMNS email UNIQUE;
+null
+> EXPLAIN ANALYZE SELECT * FROM cliente WHERE email = 'bruno@loja.com';
+{"strategy":"UNIQUE_LOOKUP","table":"cliente","indexName":"idx_email","examinedRows":1}
+> SELECT * FROM cliente WHERE email = 'bruno@loja.com';
+[{"nome":"Bruno","email":"bruno@loja.com","cidade":"Natal","id":"cliente:bruno"}]
+> INFO FOR TABLE cliente;
+{"drop":false,"events":{},"fields":{"cidade":{"readonly":false,"type":"string"},"email":{"readonly":false,"type":"string"},"nome":{"readonly":false,"type":"string"}},"indexes":{"idx_email":{"columnar":false,"columns":["email"],"count":false,"geo":false,"kind":"UNIQUE","processed":3,"search":null,"state":"ready","unique":true,"vector_dimension":null,"vector_distance":null}},"name":"cliente","schema":"SCHEMAFULL"}
+> CREATE cliente:dani SET nome='Dani', email='ana@loja.com';
+ERRO violação de índice único 'idx_email'
+> UPDATE cliente:bruno SET email='ana@loja.com';
+ERRO violação de índice único 'idx_email'
+> INSERT INTO cliente (id, nome, email) VALUES ('edu','Edu','edu@loja.com'), ('fabio','Fábio','ana@loja.com');
+ERRO violação de índice único 'idx_email'
+> SELECT id FROM cliente;
+[{"id":"cliente:ana"},{"id":"cliente:bruno"},{"id":"cliente:carla"}]
+> CREATE cliente:semmail SET nome='Sem';
+[{"nome":"Sem","id":"cliente:semmail"}]
+> CREATE cliente:semmail2 SET nome='Sem2';
+[{"nome":"Sem2","id":"cliente:semmail2"}]
+> CREATE cliente:maiusculo SET nome='M', email='ANA@loja.com';
+[{"nome":"M","email":"ANA@loja.com","id":"cliente:maiusculo"}]
+> CREATE INDEX idx_cidade ON TABLE cliente COLUMNS cidade UNIQUE;
+ERRO violação de índice único 'idx_cidade'
+> INFO FOR TABLE cliente;
+{"drop":false,"events":{},"fields":{"cidade":{"readonly":false,"type":"string"},"email":{"readonly":false,"type":"string"},"nome":{"readonly":false,"type":"string"}},"index_failures":{"idx_cidade":"violação de índice único 'idx_cidade'"},"indexes":{"idx_email":{"columnar":false,"columns":["email"],"count":false,"geo":false,"kind":"UNIQUE","processed":3,"search":null,"state":"ready","unique":true,"vector_dimension":null,"vector_distance":null}},"name":"cliente","schema":"SCHEMAFULL"}
+> CREATE TABLE par (a string, b string);
+null
+> CREATE INDEX idx_par ON TABLE par COLUMNS a, b UNIQUE;
+null
+> CREATE par:1 SET a='x', b='y';
+[{"a":"x","b":"y","id":"par:1"}]
+> CREATE par:2 SET a='x', b='y';
+ERRO violação de índice único 'idx_par'
+> DELETE cliente:semmail;
+[]
+> DELETE cliente:semmail2;
+[]
+> DELETE cliente:maiusculo;
+[]
+> EXPLAIN SELECT * FROM cliente WHERE cidade = 'Recife';
+{"strategy":"FULL_SCAN","table":"cliente","examinedRows":3}
+> EXPLAIN ANALYZE SELECT * FROM cliente WHERE cidade = 'Recife';
+{"strategy":"FULL_SCAN","table":"cliente","examinedRows":3}
+> EXPLAIN SELECT * FROM cliente WHERE email = 'ana@loja.com';
+{"strategy":"UNIQUE_LOOKUP","table":"cliente","indexName":"idx_email","examinedRows":1}
+> EXPLAIN ANALYZE SELECT * FROM cliente WHERE email = 'ana@loja.com';
+{"strategy":"UNIQUE_LOOKUP","table":"cliente","indexName":"idx_email","examinedRows":1}
+> EXPLAIN ANALYZE SELECT * FROM cliente WHERE email = 'ninguem@loja.com';
+{"strategy":"UNIQUE_LOOKUP","table":"cliente","indexName":"idx_email","examinedRows":0}
+> EXPLAIN SELECT * FROM cliente WHERE email = 'ana@loja.com' AND cidade = 'Recife';
+{"strategy":"UNIQUE_LOOKUP","table":"cliente","indexName":"idx_email","examinedRows":1}
+> EXPLAIN SELECT * FROM cliente WHERE email = 'ana@loja.com' OR cidade = 'Natal';
+{"strategy":"FULL_SCAN","table":"cliente","examinedRows":3}
+> EXPLAIN SELECT * FROM cliente WHERE 'ana@loja.com' = email;
+{"strategy":"UNIQUE_LOOKUP","table":"cliente","indexName":"idx_email","examinedRows":1}
+> EXPLAIN SELECT * FROM cliente WHERE email != 'ana@loja.com';
+{"strategy":"FULL_SCAN","table":"cliente","examinedRows":3}
+> EXPLAIN SELECT * FROM cliente WHERE email > 'b';
+{"strategy":"FULL_SCAN","table":"cliente","examinedRows":3}
+> EXPLAIN SELECT * FROM cliente WHERE email IN ['ana@loja.com'];
+{"strategy":"FULL_SCAN","table":"cliente","examinedRows":3}
+> EXPLAIN SELECT * FROM cliente WHERE string::lowercase(email) = 'ana@loja.com';
+{"strategy":"FULL_SCAN","table":"cliente","examinedRows":3}
+> EXPLAIN SELECT * FROM cliente WHERE email = string::lowercase('ANA@loja.com');
+{"strategy":"FULL_SCAN","table":"cliente","examinedRows":3}
+> LET $e = 'ana@loja.com'; EXPLAIN SELECT * FROM cliente WHERE email = $e;
+{"strategy":"UNIQUE_LOOKUP","table":"cliente","indexName":"idx_email","examinedRows":1}
+> CREATE INDEX idx_cidade_simples ON TABLE cliente COLUMNS cidade;
+null
+> EXPLAIN SELECT * FROM cliente WHERE cidade = 'Recife';
+{"strategy":"COLUMNAR","table":"cliente","indexName":"idx_cidade_simples","examinedRows":3}
+> CREATE INDEX idx_cidade_simples ON TABLE cliente COLUMNS nome;
+ERRO o índice idx_cidade_simples já existe na tabela cliente com outra definição; use DROP INDEX antes
+> INFO FOR TABLE cliente;
+{"drop":false,"events":{},"fields":{"cidade":{"readonly":false,"type":"string"},"email":{"readonly":false,"type":"string"},"nome":{"readonly":false,"type":"string"}},"index_failures":{"idx_cidade":"violação de índice único 'idx_cidade'"},"indexes":{"idx_cidade_simples":{"columnar":true,"columns":["cidade"],"count":false,"geo":false,"kind":"COLUMNAR","processed":3,"search":null,"state":"ready","unique":false,"vector_dimension":null,"vector_distance":null},"idx_email":{"columnar":false,"columns":["email"],"count":false,"geo":false,"kind":"UNIQUE","processed":3,"search":null,"state":"ready","unique":true,"vector_dimension":null,"vector_distance":null}},"name":"cliente","schema":"SCHEMAFULL"}
+> EXPLAIN SELECT * FROM par WHERE a = 'x' AND b = 'y';
+{"strategy":"FULL_SCAN","table":"par","examinedRows":1}

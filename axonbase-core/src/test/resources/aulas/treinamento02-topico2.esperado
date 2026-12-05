@@ -1,0 +1,222 @@
+> DELETE cliente;
+[]
+> DELETE pedido;
+[]
+> DELETE produto;
+[]
+> DELETE comprou;
+[]
+> CREATE cliente:ana SET nome = 'Ana', email = 'ana@loja.com', cidade = 'Recife';
+[{"nome":"Ana","email":"ana@loja.com","cidade":"Recife","id":"cliente:ana"}]
+> CREATE cliente:bruno CONTENT {nome: 'Bruno', email: 'bruno@loja.com', cidade: 'Natal'};
+[{"nome":"Bruno","email":"bruno@loja.com","cidade":"Natal","id":"cliente:bruno"}]
+> CREATE cliente:ana SET nome = 'Outra Ana';
+ERRO o registro cliente:ana já existe; use UPDATE ou UPSERT para alterá-lo
+> CREATE pedido SET cliente = cliente:ana, total = 42.5, status = 'aberto';
+[{"cliente":"cliente:ana","total":42.5,"status":"aberto","id":"pedido:<id>"}]
+> CREATE ONLY cliente:carla SET nome = 'Carla', email = 'carla@loja.com', cidade = 'Recife';
+{"nome":"Carla","email":"carla@loja.com","cidade":"Recife","id":"cliente:carla"}
+> INSERT INTO produto {id: 'cafe', nome: 'Café', preco: 28, categoria: 'bebidas', estoque: 10};
+[{"nome":"Café","preco":28,"categoria":"bebidas","estoque":10,"id":"produto:cafe"}]
+> INSERT INTO produto [{id: 'caneca', nome: 'Caneca', preco: 35, categoria: 'casa', estoque: 5}, {id: 'filtro', nome: 'Filtro', preco: 12, categoria: 'casa', estoque: 40}];
+[{"nome":"Caneca","preco":35,"categoria":"casa","estoque":5,"id":"produto:caneca"},{"nome":"Filtro","preco":12,"categoria":"casa","estoque":40,"id":"produto:filtro"}]
+> INSERT INTO produto (id, nome, preco) VALUES ('cha', 'Chá', 18), ('mel', 'Mel', 22);
+[{"nome":"Chá","preco":18,"id":"produto:cha"},{"nome":"Mel","preco":22,"id":"produto:mel"}]
+> INSERT INTO produto [{id: 'acucar', nome: 'Açúcar', preco: 6}, {id: 'cafe', nome: 'Café repetido', preco: 1}];
+ERRO o registro produto:cafe já existe; use UPDATE ou UPSERT para alterá-lo
+> SELECT * FROM produto:acucar;
+[]
+> SELECT * FROM produto:cafe;
+{"nome":"Café","preco":28,"categoria":"bebidas","estoque":10,"id":"produto:cafe"}
+> INSERT IGNORE INTO produto [{id: 'acucar', nome: 'Açúcar', preco: 6}, {id: 'cafe', nome: 'Café repetido', preco: 1}];
+[{"nome":"Açúcar","preco":6,"id":"produto:acucar"}]
+> SELECT * FROM produto:cafe;
+{"nome":"Café","preco":28,"categoria":"bebidas","estoque":10,"id":"produto:cafe"}
+> CREATE produto:cafe SET preco = 1;
+ERRO o registro produto:cafe já existe; use UPDATE ou UPSERT para alterá-lo
+> INSERT INTO produto VALUES ('leite', 'Leite', 9);
+ERRO INSERT grava objetos. Com VALUES, informe a lista de colunas: INSERT INTO tabela (a, b) VALUES (1, 2)
+> SELECT * FROM produto:leite;
+[]
+> INSERT INTO produto {nome: 'Sem chave', preco: 1};
+[{"nome":"Sem chave","preco":1,"id":"produto:<id>"}]
+> CREATE produto:colher SET nome = 'Colher', preco = 4 RETURN NONE;
+null
+> SELECT * FROM produto ORDER BY id;
+[{"nome":"Açúcar","preco":6,"id":"produto:acucar"},{"nome":"Café","preco":28,"categoria":"bebidas","estoque":10,"id":"produto:cafe"},{"nome":"Caneca","preco":35,"categoria":"casa","estoque":5,"id":"produto:caneca"},{"nome":"Chá","preco":18,"id":"produto:cha"},{"nome":"Colher","preco":4,"id":"produto:colher"},{"nome":"Filtro","preco":12,"categoria":"casa","estoque":40,"id":"produto:filtro"},{"nome":"Mel","preco":22,"id":"produto:mel"},{"nome":"Sem chave","preco":1,"id":"produto:<id>"}]
+> DELETE produto;
+[]
+> CREATE produto:cafe SET nome = 'Café', preco = 28, estoque = 10, origem = {pais: 'Brasil', estado: 'MG'}, marcas = ['torrado'];
+[{"nome":"Café","preco":28,"estoque":10,"origem":{"pais":"Brasil","estado":"MG"},"marcas":["torrado"],"id":"produto:cafe"}]
+> UPDATE produto:cafe SET preco = 30;
+[{"nome":"Café","preco":30,"estoque":10,"origem":{"pais":"Brasil","estado":"MG"},"marcas":["torrado"],"id":"produto:cafe"}]
+> UPDATE produto:cafe SET estoque = estoque - 1, origem.estado = 'ES';
+[{"nome":"Café","preco":30,"estoque":9,"origem":{"pais":"Brasil","estado":"ES"},"marcas":["torrado"],"id":"produto:cafe"}]
+> UPDATE produto:cafe MERGE {categoria: 'bebidas', origem: {cidade: 'Vitória'}};
+[{"nome":"Café","preco":30,"estoque":9,"origem":{"pais":"Brasil","estado":"ES","cidade":"Vitória"},"marcas":["torrado"],"id":"produto:cafe","categoria":"bebidas"}]
+> UPDATE produto:cafe PATCH [{op: 'replace', path: '/preco', value: 32}, {op: 'add', path: '/marcas/-', value: 'moído'}, {op: 'remove', path: '/origem/cidade'}];
+[{"nome":"Café","estoque":9,"origem":{"pais":"Brasil","estado":"ES"},"marcas":["torrado","moído"],"id":"produto:cafe","categoria":"bebidas","preco":32}]
+> UPDATE produto:cafe PATCH [{op: 'replace', path: '/preco', value: 99}, {op: 'remove', path: '/nao_existe'}];
+ERRO caminho PATCH inexistente: {"op": "remove", "path": "/nao_existe"}
+> SELECT * FROM produto:cafe;
+{"nome":"Café","estoque":9,"origem":{"pais":"Brasil","estado":"ES"},"marcas":["torrado","moído"],"id":"produto:cafe","categoria":"bebidas","preco":32}
+> UPDATE produto:cafe CONTENT {nome: 'Café especial', preco: 40};
+[{"nome":"Café especial","preco":40,"id":"produto:cafe"}]
+> UPDATE produto:cafe REPLACE {nome: 'Café', preco: 28};
+[{"nome":"Café","preco":28,"id":"produto:cafe"}]
+> UPDATE produto:cafe CONTENT {id: 'cha', nome: 'Chá'};
+ERRO o id do registro produto:cafe não pode ser alterado (recebido "cha")
+> UPDATE produto:nada SET preco = 1;
+[]
+> CREATE produto:caneca SET nome = 'Caneca', preco = 35, categoria = 'casa';
+[{"nome":"Caneca","preco":35,"categoria":"casa","id":"produto:caneca"}]
+> CREATE produto:filtro SET nome = 'Filtro', preco = 12, categoria = 'casa';
+[{"nome":"Filtro","preco":12,"categoria":"casa","id":"produto:filtro"}]
+> UPDATE produto SET preco = preco + 1 WHERE categoria = 'casa';
+[{"nome":"Caneca","preco":36,"categoria":"casa","id":"produto:caneca"},{"nome":"Filtro","preco":13,"categoria":"casa","id":"produto:filtro"}]
+> UPDATE produto SET ativo = true;
+[{"nome":"Café","preco":28,"id":"produto:cafe","ativo":true},{"nome":"Caneca","preco":36,"categoria":"casa","id":"produto:caneca","ativo":true},{"nome":"Filtro","preco":13,"categoria":"casa","id":"produto:filtro","ativo":true}]
+> UPDATE produto:cafe PATCH {preco: 31};
+[{"nome":"Café","preco":31,"id":"produto:cafe","ativo":true}]
+> UPDATE produto:cafe preco = 1;
+ERRO sentença inesperada na posição 27: '='
+> UPDATE ONLY produto:cafe SET preco = 29;
+{"nome":"Café","preco":29,"id":"produto:cafe","ativo":true}
+> UPDATE produto:cafe;
+[{"nome":"Café","preco":29,"id":"produto:cafe","ativo":true}]
+> DELETE produto;
+[]
+> UPSERT produto:cafe SET nome = 'Café', preco = 28;
+[{"nome":"Café","preco":28,"id":"produto:cafe"}]
+> UPSERT produto:cafe SET estoque = 10;
+[{"nome":"Café","preco":28,"id":"produto:cafe","estoque":10}]
+> UPSERT produto:cafe CONTENT {nome: 'Café', preco: 30};
+[{"nome":"Café","preco":30,"id":"produto:cafe"}]
+> UPSERT produto:cafe MERGE {estoque: 12};
+[{"nome":"Café","preco":30,"id":"produto:cafe","estoque":12}]
+> UPSERT produto SET preco = 31 WHERE nome = 'Café';
+[{"nome":"Café","preco":31,"id":"produto:cafe","estoque":12}]
+> UPSERT produto SET nome = 'Sem chave' WHERE nome = 'Não existe';
+[{"nome":"Sem chave","id":"produto:<id>"}]
+> SELECT * FROM produto ORDER BY nome;
+[{"nome":"Café","preco":31,"id":"produto:cafe","estoque":12},{"nome":"Sem chave","id":"produto:<id>"}]
+> UPSERT produto:cafe SET preco = 99 WHERE preco > 100;
+[]
+> UPSERT produto:mel SET preco = 22 WHERE preco > 100;
+[{"preco":22,"id":"produto:mel"}]
+> UPSERT produto:cha;
+[]
+> SELECT * FROM produto:cha;
+[]
+> UPSERT produto:caneca SET estoque = estoque + 1;
+[{"estoque":null,"id":"produto:caneca"}]
+> SELECT * FROM produto:caneca;
+{"estoque":null,"id":"produto:caneca"}
+> UPSERT produto:caneca SET estoque = 0;
+[{"estoque":0,"id":"produto:caneca"}]
+> UPSERT produto:caneca SET estoque = estoque + 1;
+[{"estoque":1,"id":"produto:caneca"}]
+> UPSERT produto SET destaque = true;
+[{"nome":"Café","preco":31,"id":"produto:cafe","estoque":12,"destaque":true},{"estoque":1,"id":"produto:caneca","destaque":true},{"preco":22,"id":"produto:mel","destaque":true},{"nome":"Sem chave","id":"produto:<id>","destaque":true}]
+> SELECT * FROM produto ORDER BY id;
+[{"nome":"Café","preco":31,"id":"produto:cafe","estoque":12,"destaque":true},{"estoque":1,"id":"produto:caneca","destaque":true},{"preco":22,"id":"produto:mel","destaque":true},{"nome":"Sem chave","id":"produto:<id>","destaque":true}]
+> DELETE comprou;
+[]
+> DELETE produto;
+[]
+> INSERT INTO produto [{id: 'cafe', nome: 'Café', categoria: 'bebidas'}, {id: 'caneca', nome: 'Caneca', categoria: 'casa'}, {id: 'filtro', nome: 'Filtro', categoria: 'casa'}];
+[{"nome":"Café","categoria":"bebidas","id":"produto:cafe"},{"nome":"Caneca","categoria":"casa","id":"produto:caneca"},{"nome":"Filtro","categoria":"casa","id":"produto:filtro"}]
+> DELETE produto:cafe;
+[]
+> DELETE produto:cafe;
+[]
+> SELECT * FROM produto WHERE categoria = 'casa';
+[{"nome":"Caneca","categoria":"casa","id":"produto:caneca"},{"nome":"Filtro","categoria":"casa","id":"produto:filtro"}]
+> DELETE produto WHERE categoria = 'casa' RETURN BEFORE;
+[{"nome":"Caneca","categoria":"casa","id":"produto:caneca"},{"nome":"Filtro","categoria":"casa","id":"produto:filtro"}]
+> INSERT INTO produto [{id: 'cafe', nome: 'Café', categoria: 'bebidas'}, {id: 'caneca', nome: 'Caneca', categoria: 'casa'}];
+[{"nome":"Café","categoria":"bebidas","id":"produto:cafe"},{"nome":"Caneca","categoria":"casa","id":"produto:caneca"}]
+> DELETE FROM produto WHERE categora = 'casa';
+[]
+> SELECT * FROM produto ORDER BY id;
+[{"nome":"Café","categoria":"bebidas","id":"produto:cafe"},{"nome":"Caneca","categoria":"casa","id":"produto:caneca"}]
+> DELETE TABLE produto;
+ERRO DELETE TABLE não existe: use DROP TABLE produto para remover a tabela, ou DELETE produto para apagar os registros
+> DELETE produto LIMIT 1;
+ERRO sentença inesperada na posição 20: 'limit'
+> SELECT * FROM produto ORDER BY id;
+[{"nome":"Café","categoria":"bebidas","id":"produto:cafe"},{"nome":"Caneca","categoria":"casa","id":"produto:caneca"}]
+> BEGIN; DELETE produto; CANCEL;
+null
+> SELECT * FROM produto ORDER BY id;
+[{"nome":"Café","categoria":"bebidas","id":"produto:cafe"},{"nome":"Caneca","categoria":"casa","id":"produto:caneca"}]
+> DELETE produto;
+[]
+> SELECT * FROM produto;
+[]
+> INFO FOR DATABASE;
+{"analyzers":{},"database":"aulas","details":{"cliente":{"drop":false,"events":{},"fields":{},"indexes":{},"name":"cliente","schema":"SCHEMALESS"},"pedido":{"drop":false,"events":{},"fields":{},"indexes":{},"name":"pedido","schema":"SCHEMALESS"},"produto":{"drop":false,"events":{},"fields":{},"indexes":{},"name":"produto","schema":"SCHEMALESS"}},"embeddings":{},"functions":{},"namespace":"loja","packages":{},"procedures":{},"tables":["cliente","pedido","produto"]}
+> DELETE produtos;
+[]
+> INFO FOR DATABASE;
+{"analyzers":{},"database":"aulas","details":{"cliente":{"drop":false,"events":{},"fields":{},"indexes":{},"name":"cliente","schema":"SCHEMALESS"},"pedido":{"drop":false,"events":{},"fields":{},"indexes":{},"name":"pedido","schema":"SCHEMALESS"},"produto":{"drop":false,"events":{},"fields":{},"indexes":{},"name":"produto","schema":"SCHEMALESS"}},"embeddings":{},"functions":{},"namespace":"loja","packages":{},"procedures":{},"tables":["cliente","pedido","produto"]}
+> INSERT INTO produto {id: 'cafe', nome: 'Café'};
+[{"nome":"Café","id":"produto:cafe"}]
+> RELATE cliente:ana->comprou->produto:cafe;
+{"in":"cliente:ana","out":"produto:cafe"}
+> SELECT * FROM comprou;
+[]
+> DELETE produto:cafe;
+[]
+> SELECT * FROM comprou;
+[]
+> SELECT * FROM cliente:ana;
+{"nome":"Ana","email":"ana@loja.com","cidade":"Recife","id":"cliente:ana"}
+> DELETE produto;
+[]
+> CREATE produto:cafe SET nome = 'Café', preco = 28;
+[{"nome":"Café","preco":28,"id":"produto:cafe"}]
+> CREATE produto:mel SET nome = 'Mel', preco = 22 RETURN NONE;
+null
+> CREATE produto:cha SET nome = 'Chá', preco = 18 RETURN AFTER;
+[{"nome":"Chá","preco":18,"id":"produto:cha"}]
+> CREATE produto:caneca SET nome = 'Caneca', preco = 35 RETURN BEFORE;
+ERRO RETURN BEFORE não é suportado em CREATE. Use RETURN AFTER, RETURN NONE ou, em UPDATE, UPSERT e DELETE, RETURN BEFORE
+> CREATE produto:filtro SET nome = 'Filtro', preco = 12 RETURN nome;
+ERRO RETURN nome não é suportado em CREATE. Use RETURN AFTER, RETURN NONE ou, em UPDATE, UPSERT e DELETE, RETURN BEFORE
+> UPDATE produto:cafe SET preco = 30;
+[{"nome":"Café","preco":30,"id":"produto:cafe"}]
+> UPDATE produto:cafe SET preco = 31 RETURN BEFORE;
+[{"nome":"Café","preco":30,"id":"produto:cafe"}]
+> UPDATE produto:cafe SET preco = 32 RETURN AFTER;
+[{"nome":"Café","preco":32,"id":"produto:cafe"}]
+> UPDATE produto:cafe SET preco = 33 RETURN NONE;
+null
+> UPDATE produto:cafe SET preco = 34 RETURN DIFF;
+ERRO RETURN DIFF não é suportado em UPDATE. Use RETURN AFTER, RETURN NONE ou, em UPDATE, UPSERT e DELETE, RETURN BEFORE
+> UPDATE produto:cafe SET preco = 35 RETURN preco;
+ERRO RETURN preco não é suportado em UPDATE. Use RETURN AFTER, RETURN NONE ou, em UPDATE, UPSERT e DELETE, RETURN BEFORE
+> UPSERT produto:acucar SET preco = 6 RETURN BEFORE;
+[{"preco":6,"id":"produto:acucar"}]
+> UPSERT produto:acucar SET preco = 7 RETURN BEFORE;
+[{"preco":6,"id":"produto:acucar"}]
+> INSERT INTO produto {id: 'leite', preco: 9} RETURN NONE;
+null
+> INSERT INTO produto {id: 'sal', preco: 3} RETURN preco;
+ERRO RETURN preco não é suportado em INSERT. Use RETURN AFTER, RETURN NONE ou, em UPDATE, UPSERT e DELETE, RETURN BEFORE
+> DELETE produto:sal;
+[]
+> DELETE produto:leite RETURN BEFORE;
+[{"preco":9,"id":"produto:leite"}]
+> DELETE produto:mel RETURN AFTER;
+[]
+> DELETE produto:cha RETURN NONE;
+[]
+> DELETE produto:caneca RETURN nome;
+ERRO RETURN nome não é suportado em DELETE. Use RETURN AFTER, RETURN NONE ou, em UPDATE, UPSERT e DELETE, RETURN BEFORE
+> SELECT * FROM produto ORDER BY id;
+[{"preco":7,"id":"produto:acucar"},{"nome":"Café","preco":33,"id":"produto:cafe"}]
+> INSERT INTO produto {id: 'mate', preco: 8} RETURN BEFORE;
+ERRO RETURN BEFORE não é suportado em INSERT. Use RETURN AFTER, RETURN NONE ou, em UPDATE, UPSERT e DELETE, RETURN BEFORE
+> UPSERT produto:mate SET preco = 9 RETURN NONE;
+null

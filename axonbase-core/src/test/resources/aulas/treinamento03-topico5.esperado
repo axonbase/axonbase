@@ -1,0 +1,52 @@
+> CREATE produto:cafe SET nome='Café', preco=18.5, categoria='bebidas', estoque=3;
+[{"nome":"Café","preco":18.5,"categoria":"bebidas","estoque":3,"id":"produto:cafe"}]
+> IF produto:cafe.estoque >= 2 THEN 'tem' ELSE 'falta' END;
+"tem"
+> LET $p = produto:cafe; IF $p.estoque >= 5 THEN 'muito' ELSE IF $p.estoque >= 2 THEN 'pouco' ELSE 'zerado' END;
+"pouco"
+> IF false THEN 'a' END;
+null
+> IF true THEN { CREATE log:1 SET m='um'; CREATE log:2 SET m='dois' } END;
+[{"m":"dois","id":"log:2"}]
+> IF true THEN { LET $a = 2; RETURN $a * 10; } END;
+20
+> RETURN {nome: produto:cafe.nome, estoque: produto:cafe.estoque};
+{"nome":"Café","estoque":3}
+> IF true THEN { RETURN 'fim'; CREATE log:3 SET m='depois do return' } END;
+"fim"
+> SELECT * FROM log;
+[{"m":"um","id":"log:1"},{"m":"dois","id":"log:2"}]
+> ERROR 'estoque insuficiente';
+ERRO estoque insuficiente
+> ERROR string::concat('só há ', produto:cafe.estoque);
+ERRO só há 3
+> ERROR 10;
+ERRO esperado STRING, mas era NUMBER
+> IF produto:cafe.estoque < 5 THEN ERROR 'estoque insuficiente' END;
+ERRO estoque insuficiente
+> IF produto:cafe.estoque < 5 THEN { ERROR 'estoque insuficiente' } END;
+ERRO estoque insuficiente
+> IF produto:cafe.estoque < 5 THEN { LET $motivo = 'estoque insuficiente'; ERROR $motivo } END;
+ERRO estoque insuficiente
+> LET $q = 5; BEGIN; IF produto:cafe.estoque < $q THEN { LET $motivo = 'estoque insuficiente'; ERROR $motivo } END; CREATE pedido:1 SET produto=produto:cafe, qtd=$q; UPDATE produto:cafe SET estoque = estoque - $q; COMMIT;
+ERRO estoque insuficiente
+> SELECT * FROM pedido;
+[]
+> SELECT estoque FROM produto:cafe;
+{"estoque":3}
+> LET $q = 2; BEGIN; IF produto:cafe.estoque < $q THEN { LET $motivo = 'estoque insuficiente'; ERROR $motivo } END; CREATE pedido:2 SET produto=produto:cafe, qtd=$q; UPDATE produto:cafe SET estoque = estoque - $q; COMMIT;
+null
+> SELECT * FROM pedido;
+[{"produto":"produto:cafe","qtd":2,"id":"pedido:2"}]
+> SELECT estoque FROM produto:cafe;
+{"estoque":1}
+> SELECT * FROM produto TIMEOUT 5s;
+ERRO sentença inesperada na posição 30: '5s'
+> SELECT * FROM produto WHERE estoque > 0 TIMEOUT 5s;
+ERRO sentença inesperada na posição 47: 'TIMEOUT'
+> UPDATE produto:cafe SET estoque = 3 TIMEOUT 5s;
+ERRO sentença inesperada na posição 43: 'TIMEOUT'
+> IF produto:nada.estoque < 2 THEN 'menor' ELSE 'nao' END;
+"menor"
+> SELECT nome, IF estoque > 2 THEN 'ok' ELSE 'repor' END AS situacao FROM produto;
+ERRO SELECT esperava FROM

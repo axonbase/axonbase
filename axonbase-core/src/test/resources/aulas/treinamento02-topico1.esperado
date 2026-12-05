@@ -1,0 +1,174 @@
+> INFO FOR DATABASE;
+{"analyzers":{},"database":"aulas","details":{},"embeddings":{},"functions":{},"namespace":"loja","packages":{},"procedures":{},"tables":[]}
+> CREATE TABLE produto (nome string, preco decimal);
+null
+> CREATE produto:cafe SET nome = 'Café', preco = 18.5;
+[{"nome":"Café","preco":18.5,"id":"produto:cafe"}]
+> INSERT INTO produto (id, nome, preco) VALUES ('caneca', 'Caneca', 30);
+[{"nome":"Caneca","preco":30,"id":"produto:caneca"}]
+> SELECT nome, preco FROM produto WHERE preco > 15 ORDER BY preco DESC LIMIT 2;
+[{"nome":"Caneca","preco":30},{"nome":"Café","preco":18.5}]
+> SELECT * FROM produto:cafe;
+{"nome":"Café","preco":18.5,"id":"produto:cafe"}
+> CREATE anotacao:um SET texto = 'ligar para a Ana';
+[{"texto":"ligar para a Ana","id":"anotacao:um"}]
+> DELETE TABLE produto;
+ERRO DELETE TABLE não existe: use DROP TABLE produto para remover a tabela, ou DELETE produto para apagar os registros
+> DEFINE TABLE cupom;
+null
+> DEFINE FIELD codigo ON TABLE cupom TYPE string DEFAULT 'SEM';
+null
+> CREATE cupom:um;
+[{"id":"cupom:um","codigo":"SEM"}]
+> INFO FOR DATABASE;
+{"analyzers":{},"database":"aulas","details":{"anotacao":{"drop":false,"events":{},"fields":{},"indexes":{},"name":"anotacao","schema":"SCHEMALESS"},"cupom":{"drop":false,"events":{},"fields":{"codigo":{"default":"\"SEM\"","readonly":false,"type":"string"}},"indexes":{},"name":"cupom","schema":"SCHEMALESS"},"produto":{"drop":false,"events":{},"fields":{"nome":{"readonly":false,"type":"string"},"preco":{"readonly":false,"type":"decimal"}},"indexes":{},"name":"produto","schema":"SCHEMAFULL"}},"embeddings":{},"functions":{},"namespace":"loja","packages":{},"procedures":{},"tables":["anotacao","cupom","produto"]}
+> REMOVE TABLE cupom;
+null
+> REMOVE TABLE cupom;
+ERRO tabela não definida: cupom
+> REMOVE FIELD codigo ON TABLE produto;
+ERRO REMOVE inesperado na posição 12: 'field'
+> DROP TABLE anotacao;
+null
+> DROP TABLE produto;
+null
+> INFO FOR DATABASE;
+{"analyzers":{},"database":"aulas","details":{},"embeddings":{},"functions":{},"namespace":"loja","packages":{},"procedures":{},"tables":[]}
+> CREATE TABLE cliente (nome string, email string, cidade string);
+null
+> CREATE TABLE produto (nome VARCHAR(80), preco NUMERIC(10,2), categoria TEXT, estoque INTEGER);
+null
+> DESCRIBE produto;
+[{"name":"produto","schema":"SCHEMAFULL","field":"categoria","type":"string","readonly":false,"default":null,"assert":null,"references":null},{"name":"produto","schema":"SCHEMAFULL","field":"estoque","type":"int","readonly":false,"default":null,"assert":null,"references":null},{"name":"produto","schema":"SCHEMAFULL","field":"nome","type":"string","readonly":false,"default":null,"assert":null,"references":null},{"name":"produto","schema":"SCHEMAFULL","field":"preco","type":"decimal","readonly":false,"default":null,"assert":null,"references":null}]
+> CREATE produto:cafe SET nome = 'Café', preco = 18.5, categoria = 'bebidas', estoque = '10';
+[{"nome":"Café","preco":18.5,"categoria":"bebidas","estoque":10,"id":"produto:cafe"}]
+> CREATE produto:caneca SET nome = 'Caneca', preco = 30, categoria = 'casa', estoque = 'dez';
+ERRO tipo inválido para o campo 'estoque': esperado int, recebido "dez"
+> CREATE produto:filtro SET nome = 'Filtro', preco = 12, categoria = 'bebidas', estoque = 5, cor = 'branco';
+[{"nome":"Filtro","preco":12,"categoria":"bebidas","estoque":5,"cor":"branco","id":"produto:filtro"}]
+> CREATE produto:caneca SET nome = 'Caneca', preco = 'caro', categoria = 'casa', estoque = 3;
+ERRO tipo inválido para o campo 'preco': esperado decimal, recebido "caro"
+> CREATE TABLE anotacao (texto string) WITH (SCHEMA = 'SCHEMALESS');
+null
+> CREATE anotacao:um SET texto = 'ligar', prioridade = 1;
+[{"texto":"ligar","prioridade":1,"id":"anotacao:um"}]
+> DESCRIBE anotacao;
+[{"name":"anotacao","schema":"SCHEMALESS","field":"id","type":"string","readonly":false,"default":null,"assert":null,"references":null},{"name":"anotacao","schema":"SCHEMALESS","field":"prioridade","type":"int","readonly":false,"default":null,"assert":null,"references":null},{"name":"anotacao","schema":"SCHEMALESS","field":"texto","type":"string","readonly":false,"default":null,"assert":null,"references":null}]
+> CREATE TABLE cliente (telefone string);
+null
+> DESCRIBE cliente;
+[{"name":"cliente","schema":"SCHEMAFULL","field":"cidade","type":"string","readonly":false,"default":null,"assert":null,"references":null},{"name":"cliente","schema":"SCHEMAFULL","field":"email","type":"string","readonly":false,"default":null,"assert":null,"references":null},{"name":"cliente","schema":"SCHEMAFULL","field":"nome","type":"string","readonly":false,"default":null,"assert":null,"references":null},{"name":"cliente","schema":"SCHEMAFULL","field":"telefone","type":"string","readonly":false,"default":null,"assert":null,"references":null}]
+> CREATE TABLE IF NOT EXISTS cliente (apelido string);
+null
+> INFO FOR TABLE cliente;
+{"drop":false,"events":{},"fields":{"cidade":{"readonly":false,"type":"string"},"email":{"readonly":false,"type":"string"},"nome":{"readonly":false,"type":"string"},"telefone":{"readonly":false,"type":"string"}},"indexes":{},"name":"cliente","schema":"SCHEMAFULL"}
+> DROP TABLE anotacao;
+null
+> DROP TABLE cliente;
+null
+> DROP TABLE produto;
+null
+> CREATE TABLE cliente (nome string NOT NULL, email string PRIMARY KEY, cidade string DEFAULT 'Recife');
+null
+> CREATE TABLE produto (nome string NOT NULL, preco decimal CHECK (preco > 0), categoria string, estoque int DEFAULT 0 CHECK (estoque >= 0));
+null
+> CREATE TABLE pedido (cliente string, total decimal NOT NULL, status string DEFAULT 'novo', criado datetime DEFAULT time::now(), CHECK (total >= 0));
+null
+> CREATE cliente:ana SET nome = 'Ana', email = 'ana@loja.com';
+[{"nome":"Ana","email":"ana@loja.com","id":"cliente:ana","cidade":"Recife"}]
+> CREATE cliente:bruno SET email = 'bruno@loja.com';
+ERRO o campo 'nome' da tabela 'cliente' não aceita nulo nem ausência
+> CREATE cliente:bruno SET nome = 'Bruno', email = 'ana@loja.com';
+ERRO chave primária repetida na tabela 'cliente' (email)
+> CREATE cliente:bruno SET nome = 'Bruno', email = 'bruno@loja.com', cidade = NULL;
+[{"nome":"Bruno","email":"bruno@loja.com","cidade":null,"id":"cliente:bruno"}]
+> UPDATE cliente:ana SET nome = NULL;
+ERRO o campo 'nome' da tabela 'cliente' não aceita nulo nem ausência
+> CREATE produto:cafe SET nome = 'Café', preco = 18.5, categoria = 'bebidas';
+[{"nome":"Café","preco":18.5,"categoria":"bebidas","id":"produto:cafe","estoque":0}]
+> CREATE produto:caneca SET nome = 'Caneca', preco = -1, categoria = 'casa';
+ERRO assert falhou no campo 'preco' com -1
+> CREATE produto:caneca SET nome = 'Caneca', preco = NULL, categoria = 'casa';
+ERRO assert falhou no campo 'preco' com null
+> CREATE produto:caneca SET nome = 'Caneca', categoria = 'casa';
+[{"nome":"Caneca","categoria":"casa","id":"produto:caneca","estoque":0}]
+> UPDATE produto:cafe SET estoque = -5;
+ERRO assert falhou no campo 'estoque' com -5
+> CREATE pedido:1 SET cliente = 'cliente:ana', total = 48.5;
+[{"cliente":"cliente:ana","total":48.5,"id":"pedido:1","criado":{"$datetime":"<agora>"},"status":"novo"}]
+> CREATE pedido:2 SET cliente = 'cliente:ana', total = -10;
+ERRO CHECK da tabela 'pedido' recusou o registro: total >= 0
+> CREATE TABLE cupom (codigo string CHECK (string::len(codigo) >= 5));
+null
+> CREATE cupom:curto SET codigo = 'ab';
+ERRO assert falhou no campo 'codigo' com "ab"
+> CREATE TABLE cupom2 (codigo string, CHECK (string::len(codigo) >= 5));
+null
+> CREATE cupom2:curto SET codigo = 'ab';
+ERRO CHECK da tabela 'cupom2' recusou o registro: string::len(codigo) >= 5
+> CREATE TABLE marca (nome string UNIQUE);
+ERRO esperado RPAREN na posição 38, mas apareceu 'unique'
+> DROP TABLE cupom;
+null
+> DROP TABLE cupom2;
+null
+> ALTER TABLE cliente ADD COLUMN pontos int DEFAULT 0;
+null
+> SELECT * FROM cliente ORDER BY id;
+[{"nome":"Ana","email":"ana@loja.com","id":"cliente:ana","cidade":"Recife"},{"nome":"Bruno","email":"bruno@loja.com","cidade":null,"id":"cliente:bruno"}]
+> UPDATE cliente:ana SET cidade = 'Olinda';
+[{"nome":"Ana","email":"ana@loja.com","id":"cliente:ana","cidade":"Olinda","pontos":0}]
+> ALTER TABLE cliente ADD COLUMN telefone string NOT NULL;
+null
+> UPDATE cliente:bruno SET cidade = 'Natal';
+ERRO o campo 'telefone' da tabela 'cliente' não aceita nulo nem ausência
+> ALTER TABLE cliente MODIFY COLUMN telefone string NULL;
+null
+> UPDATE cliente:bruno SET cidade = 'Natal';
+[{"nome":"Bruno","email":"bruno@loja.com","cidade":"Natal","id":"cliente:bruno","pontos":0}]
+> ALTER TABLE cliente DROP COLUMN telefone;
+null
+> UPDATE cliente:bruno SET cidade = 'Natal';
+[{"nome":"Bruno","email":"bruno@loja.com","cidade":"Natal","id":"cliente:bruno","pontos":0}]
+> ALTER TABLE produto MODIFY COLUMN categoria int;
+ERRO não é possível alterar a coluna 'categoria': o valor do registro produto:"cafe" não cabe em int. Mude a coluna para any, converta os dados e então mude para o tipo desejado
+> UPDATE produto:cafe SET preco = 20;
+[{"nome":"Café","preco":20,"categoria":"bebidas","id":"produto:cafe","estoque":0}]
+> ALTER TABLE produto MODIFY COLUMN categoria string;
+null
+> ALTER TABLE cliente DROP COLUMN cidade;
+null
+> SELECT * FROM cliente:ana;
+{"nome":"Ana","email":"ana@loja.com","id":"cliente:ana","pontos":0}
+> ALTER TABLE cliente ADD COLUMN apelido string, DROP COLUMN naoexiste;
+ERRO campo 'naoexiste' não encontrado na tabela 'cliente'
+> DESCRIBE cliente;
+[{"name":"cliente","schema":"SCHEMAFULL","field":"email","type":"string","readonly":false,"default":null,"assert":null,"references":null},{"name":"cliente","schema":"SCHEMAFULL","field":"nome","type":"string","readonly":false,"default":null,"assert":null,"references":null},{"name":"cliente","schema":"SCHEMAFULL","field":"pontos","type":"int","readonly":false,"default":"0","assert":null,"references":null}]
+> ALTER TABLE cliente RENAME COLUMN nome TO titulo;
+ERRO ALTER TABLE exige ao menos uma operação (ADD, DROP, MODIFY COLUMN)
+> ALTER TABLE cliente ADD CONSTRAINT regra CHECK (pontos >= 0);
+ERRO ALTER TABLE ... ADD CONSTRAINT não é suportado. Declare o CHECK na coluna ou como CHECK (...) no CREATE TABLE
+> INFO FOR TABLE cliente;
+{"drop":false,"events":{},"fields":{"email":{"readonly":false,"type":"string"},"nome":{"readonly":false,"type":"string"},"pontos":{"default":"0","readonly":false,"type":"int"}},"indexes":{},"name":"cliente","schema":"SCHEMAFULL"}
+> ALTER TABLE cliente DROP COLUMN CONSTRAINT;
+ERRO campo 'CONSTRAINT' não encontrado na tabela 'cliente'
+> ALTER TABLE clientte ADD COLUMN x int;
+ERRO tabela não definida: clientte
+> INFO FOR DATABASE;
+{"analyzers":{},"database":"aulas","details":{"cliente":{"drop":false,"events":{},"fields":{"email":{"readonly":false,"type":"string"},"nome":{"readonly":false,"type":"string"},"pontos":{"default":"0","readonly":false,"type":"int"}},"indexes":{},"name":"cliente","schema":"SCHEMAFULL"},"pedido":{"drop":false,"events":{},"fields":{"cliente":{"readonly":false,"type":"string"},"criado":{"default":"time::now()","readonly":false,"type":"datetime"},"status":{"default":"\"novo\"","readonly":false,"type":"string"},"total":{"readonly":false,"type":"decimal"}},"indexes":{},"name":"pedido","schema":"SCHEMAFULL"},"produto":{"drop":false,"events":{},"fields":{"categoria":{"readonly":false,"type":"string"},"estoque":{"assert":"$value >= 0","default":"0","readonly":false,"type":"int"},"nome":{"readonly":false,"type":"string"},"preco":{"assert":"$value > 0","readonly":false,"type":"decimal"}},"indexes":{},"name":"produto","schema":"SCHEMAFULL"}},"embeddings":{},"functions":{},"namespace":"loja","packages":{},"procedures":{},"tables":["cliente","pedido","produto"]}
+> DROP TABLE clientte;
+ERRO tabela não definida: clientte
+> DROP TABLE pedido;
+null
+> INFO FOR DATABASE;
+{"analyzers":{},"database":"aulas","details":{"cliente":{"drop":false,"events":{},"fields":{"email":{"readonly":false,"type":"string"},"nome":{"readonly":false,"type":"string"},"pontos":{"default":"0","readonly":false,"type":"int"}},"indexes":{},"name":"cliente","schema":"SCHEMAFULL"},"produto":{"drop":false,"events":{},"fields":{"categoria":{"readonly":false,"type":"string"},"estoque":{"assert":"$value >= 0","default":"0","readonly":false,"type":"int"},"nome":{"readonly":false,"type":"string"},"preco":{"assert":"$value > 0","readonly":false,"type":"decimal"}},"indexes":{},"name":"produto","schema":"SCHEMAFULL"}},"embeddings":{},"functions":{},"namespace":"loja","packages":{},"procedures":{},"tables":["cliente","produto"]}
+> SELECT * FROM pedido;
+[]
+> INFO FOR DATABASE;
+{"analyzers":{},"database":"aulas","details":{"cliente":{"drop":false,"events":{},"fields":{"email":{"readonly":false,"type":"string"},"nome":{"readonly":false,"type":"string"},"pontos":{"default":"0","readonly":false,"type":"int"}},"indexes":{},"name":"cliente","schema":"SCHEMAFULL"},"produto":{"drop":false,"events":{},"fields":{"categoria":{"readonly":false,"type":"string"},"estoque":{"assert":"$value >= 0","default":"0","readonly":false,"type":"int"},"nome":{"readonly":false,"type":"string"},"preco":{"assert":"$value > 0","readonly":false,"type":"decimal"}},"indexes":{},"name":"produto","schema":"SCHEMAFULL"}},"embeddings":{},"functions":{},"namespace":"loja","packages":{},"procedures":{},"tables":["cliente","produto"]}
+> DROP TABLE pedido;
+ERRO tabela não definida: pedido
+> DROP TABLE naoexiste;
+ERRO tabela não definida: naoexiste
+> DROP TABLE IF EXISTS pedido;
+ERRO sentença inesperada na posição 20: 'EXISTS'

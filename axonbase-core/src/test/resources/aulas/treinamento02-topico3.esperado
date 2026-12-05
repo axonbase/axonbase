@@ -1,0 +1,450 @@
+> DELETE cliente;
+[]
+> DELETE produto;
+[]
+> DELETE pedido;
+[]
+> DELETE amostra;
+[]
+> DELETE palavra;
+[]
+> DELETE codigo;
+[]
+> CREATE cliente:ana CONTENT {nome: 'Ana', email: 'ana@exemplo.com', cidade: 'Recife'};
+[{"nome":"Ana","email":"ana@exemplo.com","cidade":"Recife","id":"cliente:ana"}]
+> CREATE cliente:bruno CONTENT {nome: 'Bruno', email: 'bruno@exemplo.com', cidade: 'Salvador'};
+[{"nome":"Bruno","email":"bruno@exemplo.com","cidade":"Salvador","id":"cliente:bruno"}]
+> CREATE cliente:carla CONTENT {nome: 'Carla', email: 'carla@exemplo.com', cidade: 'Recife'};
+[{"nome":"Carla","email":"carla@exemplo.com","cidade":"Recife","id":"cliente:carla"}]
+> CREATE produto:cafe CONTENT {nome: 'Café', preco: 32, categoria: 'bebida', estoque: 50, etiquetas: ['grao', 'torrado']};
+[{"nome":"Café","preco":32,"categoria":"bebida","estoque":50,"etiquetas":["grao","torrado"],"id":"produto:cafe"}]
+> CREATE produto:caneca CONTENT {nome: 'Caneca', preco: 45, categoria: 'utensilio', estoque: 12, etiquetas: ['ceramica', 'presente']};
+[{"nome":"Caneca","preco":45,"categoria":"utensilio","estoque":12,"etiquetas":["ceramica","presente"],"id":"produto:caneca"}]
+> CREATE produto:filtro CONTENT {nome: 'Filtro', preco: 12, categoria: 'utensilio', estoque: 0, etiquetas: ['papel']};
+[{"nome":"Filtro","preco":12,"categoria":"utensilio","estoque":0,"etiquetas":["papel"],"id":"produto:filtro"}]
+> CREATE pedido:p1 CONTENT {cliente: cliente:ana, total: 77, status: 'pago', criado: d"2026-03-01T10:00:00Z"};
+[{"cliente":"cliente:ana","total":77,"status":"pago","criado":{"$datetime":"2026-03-01T10:00:00Z"},"id":"pedido:p1"}]
+> CREATE pedido:p2 CONTENT {cliente: cliente:bruno, total: 32, status: 'aberto', criado: d"2026-03-02T11:00:00Z"};
+[{"cliente":"cliente:bruno","total":32,"status":"aberto","criado":{"$datetime":"2026-03-02T11:00:00Z"},"id":"pedido:p2"}]
+> CREATE pedido:p3 CONTENT {cliente: cliente:ana, total: 12, status: 'pago', criado: d"2026-03-03T09:00:00Z"};
+[{"cliente":"cliente:ana","total":12,"status":"pago","criado":{"$datetime":"2026-03-03T09:00:00Z"},"id":"pedido:p3"}]
+> CREATE pedido:p4 CONTENT {cliente: cliente:carla, total: 90, status: 'cancelado', criado: d"2026-03-04T15:00:00Z"};
+[{"cliente":"cliente:carla","total":90,"status":"cancelado","criado":{"$datetime":"2026-03-04T15:00:00Z"},"id":"pedido:p4"}]
+> CREATE pedido:x CONTENT {criado: d'2026-03-01T10:00:00Z'};
+ERRO esperado RBRACE na posição 56, mas apareceu ''2026-03-01T10:00:00Z''
+> SELECT * FROM produto;
+[{"nome":"Café","preco":32,"categoria":"bebida","estoque":50,"etiquetas":["grao","torrado"],"id":"produto:cafe"},{"nome":"Caneca","preco":45,"categoria":"utensilio","estoque":12,"etiquetas":["ceramica","presente"],"id":"produto:caneca"},{"nome":"Filtro","preco":12,"categoria":"utensilio","estoque":0,"etiquetas":["papel"],"id":"produto:filtro"}]
+> SELECT nome, preco FROM produto;
+[{"nome":"Café","preco":32},{"nome":"Caneca","preco":45},{"nome":"Filtro","preco":12}]
+> SELECT nome AS produto, preco AS valor FROM produto;
+[{"produto":"Café","valor":32},{"produto":"Caneca","valor":45},{"produto":"Filtro","valor":12}]
+> SELECT nome, preco, preco * estoque AS parado FROM produto;
+[{"nome":"Café","preco":32,"parado":1600},{"nome":"Caneca","preco":45,"parado":540},{"nome":"Filtro","preco":12,"parado":0}]
+> SELECT nome, preco * estoque FROM produto;
+[{"nome":"Café","value":1600},{"nome":"Caneca","value":540},{"nome":"Filtro","value":0}]
+> SELECT VALUE nome FROM produto;
+["Café","Caneca","Filtro"]
+> SELECT VALUE nome, preco FROM produto;
+["Café","Caneca","Filtro"]
+> SELECT VALUE preco * 2 FROM produto;
+[64,90,24]
+> SELECT * FROM produto:cafe;
+{"nome":"Café","preco":32,"categoria":"bebida","estoque":50,"etiquetas":["grao","torrado"],"id":"produto:cafe"}
+> SELECT nome FROM produto:cafe;
+{"nome":"Café"}
+> SELECT VALUE nome FROM produto:cafe;
+"Café"
+> SELECT * FROM produto:inexistente;
+[]
+> SELECT * FROM produto WHERE nome = 'Caneca';
+[{"nome":"Caneca","preco":45,"categoria":"utensilio","estoque":12,"etiquetas":["ceramica","presente"],"id":"produto:caneca"}]
+> SELECT * FROM produto WHERE nome = 'Caneca' ONLY;
+{"nome":"Caneca","preco":45,"categoria":"utensilio","estoque":12,"etiquetas":["ceramica","presente"],"id":"produto:caneca"}
+> SELECT * ONLY FROM produto WHERE nome = 'Caneca';
+{"nome":"Caneca","preco":45,"categoria":"utensilio","estoque":12,"etiquetas":["ceramica","presente"],"id":"produto:caneca"}
+> SELECT * FROM ONLY produto:cafe;
+{"nome":"Café","preco":32,"categoria":"bebida","estoque":50,"etiquetas":["grao","torrado"],"id":"produto:cafe"}
+> SELECT * FROM produto ONLY;
+ERRO ONLY exige no máximo um registro e o comando alcançou 3
+> SELECT * FROM produto WHERE nome = 'Xícara' ONLY;
+null
+> SELECT nome, apelido FROM produto:cafe;
+{"nome":"Café","apelido":null}
+> SELECT id, cliente.nome, total FROM pedido;
+[{"id":"pedido:p1","cliente.nome":"Ana","total":77},{"id":"pedido:p2","cliente.nome":"Bruno","total":32},{"id":"pedido:p3","cliente.nome":"Ana","total":12},{"id":"pedido:p4","cliente.nome":"Carla","total":90}]
+> SELECT id, cliente.nome AS comprador, total FROM pedido;
+[{"id":"pedido:p1","comprador":"Ana","total":77},{"id":"pedido:p2","comprador":"Bruno","total":32},{"id":"pedido:p3","comprador":"Ana","total":12},{"id":"pedido:p4","comprador":"Carla","total":90}]
+> SELECT *, preco * 2 AS dobro FROM produto:cafe;
+{"nome":"Café","preco":32,"categoria":"bebida","estoque":50,"etiquetas":["grao","torrado"],"id":"produto:cafe","dobro":64}
+> SELECT nome AS 'Nome do produto' FROM produto:cafe;
+{"Nome do produto":"Café"}
+> SELECT * FROM ONLY produto;
+ERRO ONLY exige no máximo um registro e o comando alcançou 3
+> SELECT * FROM pedido:p1;
+{"cliente":"cliente:ana","total":77,"status":"pago","criado":{"$datetime":"2026-03-01T10:00:00Z"},"id":"pedido:p1"}
+> SELECT VALUE nome FROM produto WHERE categoria = 'utensilio';
+["Caneca","Filtro"]
+> SELECT VALUE nome FROM produto WHERE categoria == 'utensilio';
+["Caneca","Filtro"]
+> SELECT VALUE nome FROM produto WHERE categoria != 'utensilio';
+["Café"]
+> SELECT VALUE nome FROM produto WHERE categoria <> 'utensilio';
+ERRO expressão inesperada na posição 49: '>'
+> SELECT VALUE nome FROM produto WHERE preco > 32;
+["Caneca"]
+> SELECT VALUE nome FROM produto WHERE preco >= 32;
+["Café","Caneca"]
+> SELECT VALUE nome FROM produto WHERE preco BETWEEN 12 AND 32;
+["Café","Filtro"]
+> SELECT VALUE nome FROM produto WHERE preco NOT BETWEEN 12 AND 32;
+["Caneca"]
+> SELECT VALUE nome FROM produto WHERE preco BETWEEN 32 AND 12;
+[]
+> SELECT VALUE nome FROM produto WHERE categoria = 'utensilio' AND estoque > 0;
+["Caneca"]
+> SELECT VALUE nome FROM produto WHERE categoria = 'bebida' OR estoque = 0;
+["Café","Filtro"]
+> SELECT VALUE nome FROM produto WHERE categoria = 'bebida' OR categoria = 'utensilio' AND estoque > 0;
+["Café","Caneca"]
+> SELECT VALUE nome FROM produto WHERE (categoria = 'bebida' OR categoria = 'utensilio') AND estoque > 0;
+["Café","Caneca"]
+> SELECT VALUE nome FROM cliente WHERE cidade IN ['Recife', 'Natal'];
+["Ana","Carla"]
+> SELECT VALUE nome FROM cliente WHERE cidade NOT IN ['Recife', 'Natal'];
+["Bruno"]
+> SELECT VALUE nome FROM produto WHERE etiquetas CONTAINS 'presente';
+["Caneca"]
+> SELECT VALUE nome FROM produto WHERE etiquetas NOT CONTAINS 'presente';
+["Café","Filtro"]
+> SELECT VALUE nome FROM produto WHERE 'presente' IN etiquetas;
+["Caneca"]
+> SELECT VALUE nome FROM cliente WHERE email CONTAINS 'bruno';
+["Bruno"]
+> SELECT VALUE nome FROM cliente WHERE nome CONTAINS 'an';
+[]
+> SELECT VALUE nome FROM cliente WHERE nome = 'ana';
+[]
+> SELECT VALUE nome FROM cliente WHERE nome LIKE 'A%';
+ERRO sentença inesperada na posição 46: 'LIKE'
+> SELECT VALUE nome FROM produto WHERE preco = '32';
+["Café"]
+> SELECT VALUE nome FROM produto WHERE preco > '10';
+["Café","Caneca","Filtro"]
+> SELECT VALUE nome FROM produto WHERE preco < '10';
+[]
+> SELECT VALUE id FROM pedido WHERE cliente = cliente:ana;
+["pedido:p1","pedido:p3"]
+> SELECT VALUE id FROM pedido WHERE criado > d"2026-03-02T00:00:00Z";
+["pedido:p2","pedido:p3","pedido:p4"]
+> SELECT VALUE id FROM pedido WHERE criado > '2026-03-02T00:00:00Z';
+["pedido:p2","pedido:p3","pedido:p4"]
+> SELECT VALUE id FROM pedido WHERE criado BETWEEN d"2026-03-02T00:00:00Z" AND d"2026-03-03T23:59:59Z";
+["pedido:p2","pedido:p3"]
+> SELECT VALUE id FROM pedido WHERE cliente.cidade = 'Recife';
+["pedido:p1","pedido:p3","pedido:p4"]
+> CREATE amostra:a CONTENT {nome: 'com nota', nota: 7};
+[{"nome":"com nota","nota":7,"id":"amostra:a"}]
+> CREATE amostra:b CONTENT {nome: 'nota nula', nota: null};
+[{"nome":"nota nula","nota":null,"id":"amostra:b"}]
+> CREATE amostra:c CONTENT {nome: 'sem nota'};
+[{"nome":"sem nota","id":"amostra:c"}]
+> SELECT VALUE nome FROM amostra WHERE nota < 5;
+["nota nula","sem nota"]
+> SELECT VALUE nome FROM amostra WHERE nota > 5;
+["com nota"]
+> SELECT VALUE nome FROM amostra WHERE nota = null;
+["nota nula","sem nota"]
+> SELECT VALUE nome FROM amostra WHERE nota = NONE;
+[]
+> SELECT VALUE nome FROM amostra WHERE nota IS NULL;
+ERRO sentença inesperada na posição 44: 'IS'
+> SELECT VALUE nome FROM amostra WHERE nota != null AND nota != NONE AND nota < 10;
+["com nota"]
+> SELECT VALUE nome FROM produto WHERE estoque;
+["Café","Caneca"]
+> SELECT VALUE nome FROM produto WHERE etiquetas CONTAINSANY ['papel', 'grao'];
+ERRO sentença inesperada na posição 58: 'CONTAINSANY'
+> SELECT VALUE nome FROM produto WHERE etiquetas ?= 'papel';
+["Filtro"]
+> SELECT VALUE nome FROM produto WHERE preco > 20 && estoque > 20;
+ERRO expressão inesperada na posição 50: '&'
+> SELECT VALUE id FROM pedido WHERE criado > '2026-03-02';
+["pedido:p2","pedido:p3","pedido:p4"]
+> SELECT VALUE 2 + 3 * 4;
+[14]
+> SELECT VALUE (2 + 3) * 4;
+[20]
+> SELECT VALUE 10 - 4 - 3;
+[3]
+> SELECT VALUE 7 / 2;
+[{"$decimal":"3.5"}]
+> SELECT VALUE 8 / 2;
+[4]
+> SELECT VALUE 1 / 3;
+[{"$decimal":"0.3333333333"}]
+> SELECT VALUE 7 % 2;
+[1]
+> SELECT VALUE 2 ** 3;
+[8]
+> SELECT VALUE 2 ** 3 ** 2;
+[512]
+> SELECT VALUE 2 * 3 ** 2;
+[18]
+> SELECT VALUE -2 ** 2;
+[4]
+> SELECT VALUE -(2 ** 2);
+[-4]
+> SELECT VALUE 0.1 + 0.2;
+[{"$decimal":"0.3"}]
+> SELECT VALUE 10 / 0;
+ERRO divisão por zero
+> SELECT VALUE true OR false AND false;
+[true]
+> SELECT VALUE (true OR false) AND false;
+[false]
+> SELECT VALUE true || false && false;
+ERRO expressão inesperada na posição 20: '|'
+> SELECT VALUE NOT true;
+[false]
+> SELECT VALUE !true;
+[false]
+> SELECT VALUE NOT 1 = 2;
+[false]
+> SELECT VALUE NOT (1 = 2);
+[true]
+> SELECT VALUE nome FROM produto WHERE NOT categoria = 'bebida';
+[]
+> SELECT VALUE nome FROM produto WHERE NOT (categoria = 'bebida');
+["Caneca","Filtro"]
+> SELECT VALUE nome FROM produto WHERE NOT etiquetas CONTAINS 'papel';
+[]
+> SELECT VALUE 1 + 1 = 2;
+[true]
+> SELECT VALUE 3 > 2 = true;
+[true]
+> SELECT VALUE false AND 1 / 0 > 0;
+ERRO divisão por zero
+> SELECT VALUE 'Ca' + 'fé';
+["Café"]
+> SELECT VALUE 'Total: ' + 5;
+["Total: 5"]
+> SELECT VALUE 1 + 2 + ' itens';
+["3 itens"]
+> SELECT VALUE '10' + 5;
+["105"]
+> SELECT VALUE '10' - 5;
+ERRO o operador '-' exige números, mas recebeu string
+> SELECT VALUE 'a' || 'b';
+ERRO expressão inesperada na posição 19: '|'
+> SELECT VALUE null + 1;
+[null]
+> SELECT VALUE null ?? 'padrão';
+["padrão"]
+> SELECT VALUE 0 ?? 5;
+[0]
+> SELECT VALUE '' ?: 'padrão';
+["padrão"]
+> SELECT VALUE 'x' ?: 'padrão';
+["x"]
+> SELECT VALUE null ?? 2 + 3;
+[5]
+> SELECT nome, apelido ?? nome AS exibicao FROM cliente:ana;
+{"nome":"Ana","exibicao":"Ana"}
+> SELECT VALUE 2 IN [1, 2, 3];
+[true]
+> SELECT VALUE [1, 2, 3] CONTAINS 2;
+[true]
+> SELECT VALUE [1, 2] IN [1, 2, 3];
+[false]
+> SELECT VALUE [1, 2, 3] CONTAINS [1, 2];
+[false]
+> SELECT VALUE [1, 2] + [3];
+ERRO o operador '+' exige números, mas recebeu array
+> SELECT VALUE 'fé' IN 'Café';
+[true]
+> SELECT VALUE {a: 1} CONTAINS 'a';
+[true]
+> SELECT VALUE [1, 2] *= 1;
+[false]
+> SELECT VALUE [1, 2] ?= 1;
+[true]
+> SELECT VALUE 5 IN 1..10;
+[true]
+> SELECT VALUE d"2026-03-01T10:00:00Z" + 1d;
+[{"$datetime":"2026-03-02T10:00:00Z"}]
+> SELECT nome, preco * estoque > 500 AND categoria = 'bebida' AS destaque FROM produto;
+[{"nome":"Café","destaque":true},{"nome":"Caneca","destaque":false},{"nome":"Filtro","destaque":false}]
+> SELECT VALUE true && false;
+ERRO expressão inesperada na posição 20: '&'
+> SELECT VALUE NOT false AND false;
+[false]
+> SELECT VALUE 2 + null * 3;
+[null]
+> SELECT VALUE 'a' + null;
+[null]
+> SELECT VALUE d"2026-03-01T10:00:00Z" - d"2026-03-02T10:00:00Z";
+ERRO o operador '-' exige números, mas recebeu datetime
+> SELECT nome, preco FROM produto ORDER BY preco;
+[{"nome":"Filtro","preco":12},{"nome":"Café","preco":32},{"nome":"Caneca","preco":45}]
+> SELECT nome, preco FROM produto ORDER BY preco DESC;
+[{"nome":"Caneca","preco":45},{"nome":"Café","preco":32},{"nome":"Filtro","preco":12}]
+> SELECT nome, categoria, preco FROM produto ORDER BY categoria ASC, preco DESC;
+[{"nome":"Café","categoria":"bebida","preco":32},{"nome":"Caneca","categoria":"utensilio","preco":45},{"nome":"Filtro","categoria":"utensilio","preco":12}]
+> SELECT VALUE nome FROM produto ORDER BY estoque DESC;
+["Café","Caneca","Filtro"]
+> SELECT nome, preco * estoque AS parado FROM produto ORDER BY parado DESC;
+[{"nome":"Café","parado":1600},{"nome":"Caneca","parado":540},{"nome":"Filtro","parado":0}]
+> SELECT nome, preco AS valor FROM produto ORDER BY valor;
+[{"nome":"Filtro","valor":12},{"nome":"Café","valor":32},{"nome":"Caneca","valor":45}]
+> SELECT nome AS produto FROM produto ORDER BY produto DESC;
+[{"produto":"Filtro"},{"produto":"Caneca"},{"produto":"Café"}]
+> SELECT nome, preco FROM produto ORDER BY preco LIMIT 2;
+[{"nome":"Filtro","preco":12},{"nome":"Café","preco":32}]
+> SELECT nome, preco FROM produto ORDER BY preco LIMIT 2 START 2;
+[{"nome":"Caneca","preco":45}]
+> SELECT nome, preco FROM produto ORDER BY preco START 1 LIMIT 1;
+[{"nome":"Café","preco":32}]
+> SELECT nome, preco FROM produto ORDER BY preco START 10 LIMIT 2;
+[]
+> SELECT nome, preco FROM produto ORDER BY preco START 1;
+[{"nome":"Café","preco":32},{"nome":"Caneca","preco":45}]
+> SELECT nome FROM produto ORDER BY nome LIMIT 0;
+[]
+> SELECT nome FROM produto LIMIT -1;
+ERRO LIMIT exige um número maior ou igual a zero, recebido -1
+> SELECT nome FROM produto ORDER BY nome START -1 LIMIT 2;
+ERRO START exige um número maior ou igual a zero, recebido -1
+> SELECT nome FROM produto LIMIT 2 OFFSET 1;
+ERRO sentença inesperada na posição 39: 'OFFSET'
+> SELECT id, cliente.nome AS comprador, total FROM pedido ORDER BY comprador, total DESC;
+[{"id":"pedido:p1","comprador":"Ana","total":77},{"id":"pedido:p3","comprador":"Ana","total":12},{"id":"pedido:p2","comprador":"Bruno","total":32},{"id":"pedido:p4","comprador":"Carla","total":90}]
+> SELECT id, status, criado FROM pedido ORDER BY criado DESC LIMIT 2;
+[{"id":"pedido:p4","status":"cancelado","criado":{"$datetime":"2026-03-04T15:00:00Z"}},{"id":"pedido:p3","status":"pago","criado":{"$datetime":"2026-03-03T09:00:00Z"}}]
+> SELECT id, status FROM pedido ORDER BY status, id LIMIT 2;
+[{"id":"pedido:p2","status":"aberto"},{"id":"pedido:p4","status":"cancelado"}]
+> SELECT id, status FROM pedido ORDER BY status, id LIMIT 2 START 2;
+[{"id":"pedido:p1","status":"pago"},{"id":"pedido:p3","status":"pago"}]
+> SELECT nome, nota FROM amostra ORDER BY nota;
+[{"nome":"nota nula","nota":null},{"nome":"sem nota","nota":null},{"nome":"com nota","nota":7}]
+> CREATE palavra:1 CONTENT {t: 'banana'};
+[{"t":"banana","id":"palavra:1"}]
+> CREATE palavra:2 CONTENT {t: 'Abacaxi'};
+[{"t":"Abacaxi","id":"palavra:2"}]
+> CREATE palavra:3 CONTENT {t: 'abacate'};
+[{"t":"abacate","id":"palavra:3"}]
+> CREATE palavra:4 CONTENT {t: 'Zebu'};
+[{"t":"Zebu","id":"palavra:4"}]
+> CREATE palavra:5 CONTENT {t: 'água'};
+[{"t":"água","id":"palavra:5"}]
+> SELECT VALUE t FROM palavra ORDER BY t;
+["Abacaxi","Zebu","abacate","banana","água"]
+> SELECT VALUE t FROM palavra ORDER BY string::lowercase(t);
+["abacate","Abacaxi","banana","Zebu","água"]
+> CREATE codigo:1 CONTENT {v: '10'};
+[{"v":"10","id":"codigo:1"}]
+> CREATE codigo:2 CONTENT {v: '9'};
+[{"v":"9","id":"codigo:2"}]
+> CREATE codigo:3 CONTENT {v: 100};
+[{"v":100,"id":"codigo:3"}]
+> SELECT VALUE v FROM codigo ORDER BY v;
+[100,"10","9"]
+> SELECT nome AS produto FROM produto ORDER BY nome DESC;
+[{"produto":"Filtro"},{"produto":"Caneca"},{"produto":"Café"}]
+> SELECT nome, preco AS valor FROM produto ORDER BY preco;
+[{"nome":"Filtro","valor":12},{"nome":"Café","valor":32},{"nome":"Caneca","valor":45}]
+> SELECT nome FROM produto ORDER BY preco DESC;
+[{"nome":"Caneca"},{"nome":"Café"},{"nome":"Filtro"}]
+> SELECT nome, preco FROM produto ORDER BY preco LIMIT 1;
+[{"nome":"Filtro","preco":12}]
+> SELECT VALUE nome FROM produto ORDER BY preco COLLATE;
+ERRO sentença inesperada na posição 53: 'COLLATE'
+> LET $minimo = 30; SELECT VALUE nome FROM produto WHERE preco > $minimo;
+["Café","Caneca"]
+> SELECT VALUE nome FROM produto WHERE preco > $minimo;
+ERRO variável não definida: $minimo
+> LET $minimo = 30;
+30
+> SET $minimo = 40; SELECT VALUE nome FROM produto WHERE preco > $minimo;
+["Caneca"]
+> LET $a = 10; LET $b = $a * 2; SELECT VALUE $b;
+[20]
+> LET $a = 1; SELECT VALUE nome FROM cliente; SELECT VALUE $a;
+[1]
+> LET $recifenses = (SELECT VALUE id FROM cliente WHERE cidade = 'Recife'); SELECT VALUE $recifenses;
+[["cliente:ana","cliente:carla"]]
+> LET $recifenses = (SELECT VALUE id FROM cliente WHERE cidade = 'Recife'); SELECT id, total FROM pedido WHERE cliente IN $recifenses;
+[{"id":"pedido:p1","total":77},{"id":"pedido:p3","total":12},{"id":"pedido:p4","total":90}]
+> SELECT id, total FROM pedido WHERE cliente IN (SELECT VALUE id FROM cliente WHERE cidade = 'Recife');
+[{"id":"pedido:p1","total":77},{"id":"pedido:p3","total":12},{"id":"pedido:p4","total":90}]
+> SELECT id, total FROM pedido WHERE cliente IN (SELECT id FROM cliente WHERE cidade = 'Recife');
+[]
+> SELECT VALUE (SELECT VALUE nome FROM cliente:ana);
+["Ana"]
+> SELECT VALUE (SELECT VALUE nome FROM cliente WHERE cidade = 'Salvador');
+[["Bruno"]]
+> SELECT nome, (SELECT id, total FROM pedido WHERE cliente = $parent.id) AS pedidos FROM cliente;
+[{"nome":"Ana","pedidos":[{"id":"pedido:p1","total":77},{"id":"pedido:p3","total":12}]},{"nome":"Bruno","pedidos":[{"id":"pedido:p2","total":32}]},{"nome":"Carla","pedidos":[{"id":"pedido:p4","total":90}]}]
+> SELECT nome, (SELECT VALUE total FROM pedido WHERE cliente = $parent.id) AS totais FROM cliente;
+[{"nome":"Ana","totais":[77,12]},{"nome":"Bruno","totais":[32]},{"nome":"Carla","totais":[90]}]
+> SELECT nome FROM cliente WHERE (SELECT VALUE id FROM pedido WHERE cliente = $parent.id AND status = 'pago');
+[{"nome":"Ana"}]
+> SELECT VALUE nome FROM produto WHERE preco = (SELECT VALUE preco FROM produto:cafe);
+["Café"]
+> SELECT VALUE nome FROM produto WHERE preco > (SELECT VALUE preco FROM produto:filtro);
+["Café","Caneca"]
+> LET $p = (SELECT VALUE preco FROM produto:filtro); SELECT VALUE $p;
+[12]
+> SELECT VALUE nome FROM (SELECT * FROM produto WHERE preco > 20);
+["Café","Caneca"]
+> SELECT VALUE nome FROM produto WHERE preco > $naoexiste;
+ERRO variável não definida: $naoexiste
+> SELECT VALUE nome FROM produto WHERE preco < $naoexiste;
+ERRO variável não definida: $naoexiste
+> SELECT VALUE $naoexiste;
+ERRO variável não definida: $naoexiste
+> LET $quem = cliente:ana; SELECT id, total FROM pedido WHERE cliente = $quem;
+[{"id":"pedido:p1","total":77},{"id":"pedido:p3","total":12}]
+> LET $quem = cliente:ana; SELECT * FROM $quem;
+[{"nome":"Ana","email":"ana@exemplo.com","cidade":"Recife","id":"cliente:ana"}]
+> LET $tam = 2; SELECT VALUE nome FROM produto ORDER BY preco LIMIT $tam;
+["Filtro","Café"]
+> LET minimo = 30;
+ERRO esperado PARAM na posição 10, mas apareceu 'minimo'
+> LET $c = SELECT VALUE nome FROM cliente; SELECT VALUE $c;
+[["Ana","Bruno","Carla"]]
+> SELECT VALUE nome FROM produto WHERE preco = (SELECT VALUE preco FROM produto WHERE nome = 'Café');
+[]
+> SELECT VALUE nome FROM produto WHERE preco IN (SELECT VALUE preco FROM produto WHERE nome = 'Café');
+["Café"]
+> SELECT VALUE nome FROM cliente WHERE id IN (SELECT VALUE cliente FROM pedido WHERE status = 'pago');
+["Ana"]
+> SELECT id, cliente FROM pedido:p1;
+{"id":"pedido:p1","cliente":"cliente:ana"}
+> SELECT id, cliente.nome FROM pedido:p1;
+{"id":"pedido:p1","cliente.nome":"Ana"}
+> SELECT * FROM pedido:p1 FETCH cliente;
+{"cliente":{"nome":"Ana","email":"ana@exemplo.com","cidade":"Recife","id":"cliente:ana"},"total":77,"status":"pago","criado":{"$datetime":"2026-03-01T10:00:00Z"},"id":"pedido:p1"}
+> SELECT id, cliente.nome AS comprador FROM pedido:p1 FETCH cliente;
+{"id":"pedido:p1","comprador":"Ana"}
+> SELECT nome AS rotulo FROM produto ORDER BY rotulo;
+[{"rotulo":"Café"},{"rotulo":"Caneca"},{"rotulo":"Filtro"}]
+> SELECT preco AS valor FROM produto ORDER BY valor DESC;
+[{"valor":45},{"valor":32},{"valor":12}]
+> SELECT VALUE type::is::record(cliente) FROM pedido:p1;
+true
+> SELECT VALUE type::is::string(cliente) FROM pedido:p1;
+false
+> CREATE ligacao:s SET cliente = cliente:ana;
+[{"cliente":"cliente:ana","id":"ligacao:s"}]
+> SELECT cliente.nome AS comprador FROM ligacao:s;
+{"comprador":"Ana"}
+> SELECT VALUE cliente:ana.nome;
+["Ana"]
+> LET $q = cliente:ana; SELECT VALUE $q.nome;
+["Ana"]
+> SELECT total, (SELECT VALUE nome FROM $parent.cliente) AS comprador FROM pedido:p1;
+ERRO sentença inesperada na posição 46: '.'
+> SELECT total, (SELECT VALUE nome FROM cliente WHERE id = $parent.cliente) AS comprador FROM pedido:p1;
+{"total":77,"comprador":["Ana"]}
+> DELETE ligacao;
+[]
