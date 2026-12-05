@@ -80,7 +80,7 @@ public final class ControlGuard {
             case EVENT -> switch (statement) {
                 case Statement.DefineEvent s -> owned(command, s.table(), s.name());
                 case Statement.CreateEvent s -> owned(command, s.table(), s.name());
-                case Statement.DropEvent s -> owned(command, null, s.name());
+                case Statement.DropEvent s -> owned(command, s.table(), s.name());
                 default -> false;
             };
             case PACKAGE -> statement instanceof Statement.CreatePackage s && same(command, s.name())

@@ -2143,7 +2143,12 @@ public final class Parser {
         }
         if (matchKeyword("event")) {
             String name = expectIdent();
-            return new Statement.DropEvent(name);
+            String table = null;
+            if (matchKeyword("on")) {
+                matchKeyword("table");
+                table = expectIdentOrString();
+            }
+            return new Statement.DropEvent(name, table);
         }
         if (matchKeyword("analyzer")) {
             String name = expectIdent();

@@ -593,7 +593,12 @@ public final class Render {
                 }
                 sb.append(')');
             }
-            case Statement.DropEvent de -> sb.append("DROP EVENT ").append(id(de.name()));
+            case Statement.DropEvent de -> {
+                sb.append("DROP EVENT ").append(id(de.name()));
+                if (de.table() != null) {
+                    sb.append(" ON TABLE ").append(id(de.table()));
+                }
+            }
             case Statement.CreateAnalyzer ca -> {
                 // CREATE ANALYZER sem opção alguma seria lido como a criação de um registro
                 boolean bare = !ca.lowercase() && !ca.stemming() && ca.stopwords().isEmpty();

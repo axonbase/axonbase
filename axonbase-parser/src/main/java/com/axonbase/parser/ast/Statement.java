@@ -388,8 +388,11 @@ public sealed interface Statement {
             implements Statement {
     }
 
-    /** DROP EVENT {@code <name>} */
-    record DropEvent(String name) implements Statement {
+    /** DROP EVENT {@code <name>} [ON [TABLE] {@code <table>}] */
+    record DropEvent(String name, String table) implements Statement {
+        public DropEvent(String name) {
+            this(name, null);
+        }
     }
 
     /** CREATE ANALYZER SQL padrão */

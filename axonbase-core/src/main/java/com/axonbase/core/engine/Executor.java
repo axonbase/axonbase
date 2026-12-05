@@ -621,14 +621,7 @@ public final class Executor {
         if (current == null) {
             return restricts(table.permissions());
         }
-        return !current.columns().equals(wanted.columns()) || current.unique() != wanted.unique()
-            || current.count() != wanted.count() || current.geo() != wanted.geo()
-            || current.columnar() != wanted.columnar()
-            || !java.util.Objects.equals(current.searchAnalyzer(), wanted.searchAnalyzer())
-            || !java.util.Objects.equals(current.vectorDimension(), wanted.vectorDimension())
-            || !java.util.Objects.equals(current.vectorDistance(), wanted.vectorDistance())
-            || current.hnswM() != wanted.hnswM() || current.hnswEfc() != wanted.hnswEfc()
-            || current.hnswEfs() != wanted.hnswEfs();
+        return !sameIndex(current, wanted);
     }
 
     private static com.axonbase.common.AxonError refusedToAudited() {
@@ -782,12 +775,12 @@ public final class Executor {
             case Statement.DropTable dt -> runRemoveTable(
                 new Statement.RemoveTable(dt.name()));
             case Statement.AlterTable at -> runAlterTable(at);
-            case Statement.CreateIndex ci -> runDefineIndex(
+            case Statement.CreateIndex ci -> runCreateIndex(
                 new Statement.DefineIndex(ci.name(), ci.table(), ci.columns(), ci.unique(), ci.count(),
                     ci.searchAnalyzer(), ci.geo(), ci.columnar(), ci.vectorDimension(), ci.vectorDistance(),
                     ci.m(), ci.efConstruction(), ci.efSearch()));
             case Statement.DropIndex di -> runDropIndex(di);
-            case Statement.CreateEvent ce -> runDefineEvent(
+            case Statement.CreateEvent ce -> runCreateEvent(
                 new Statement.DefineEvent(ce.name(), ce.table(), ce.when(), ce.then()));
             case Statement.DropEvent de -> runDropEvent(de);
             case Statement.CreateAnalyzer ca -> runDefineAnalyzer(
@@ -5417,6 +5410,84 @@ return score;
         return AxonValue.nul();
     }
 
+    /**
+     * CREATE INDEX não troca outro índice de mesmo nome nem aceita tabela ou coluna que não existem. Na releitura do
+     * catálogo e na importação a definição já foi aceita.
+     */
+    private AxonValue runCreateIndex(DefineIndex di) {
+        if (ds.isReplaying() || session.restoring()) {
+            return runDefineIndex(di);
+        }
+        Database db = db();
+        Catalog.TableDef def = db.catalog().table(di.table());
+        if (def == null && countRecords(db, di.table()) == 0) {
+            throw errorStmt(Messages.get("stmt_index_no_table", di.name(), di.table()));
+        }
+        // sem esquema qualquer campo pode aparecer depois
+        for (String column : di.columns()) {
+            if (unknownColumn(db, def, column)) {
+                throw errorStmt(Messages.get("stmt_index_no_column", di.name(), column, di.table()));
+            }
+        }
+        Catalog.IndexDef current = def == null ? null : def.indexes().get(di.name());
+        if (current != null && !sameIndex(current, indexOf(di))) {
+            throw errorStmt(Messages.get("stmt_index_exists", di.name(), di.table()));
+        }
+        return runDefineIndex(di);
+    }
+
+    /**
+     * A tabela declara colunas, esta não está entre elas e nenhum registro a tem (o esquema não impede gravar campos
+     * não declarados).
+     */
+    private boolean unknownColumn(Database db, Catalog.TableDef def, String column) {
+        if (def == null || !def.schemafull() || def.fields().isEmpty()) {
+            return false;
+        }
+        String field = column.split("[.\\[]", 2)[0];
+        if (field.equals("id") || def.fields().containsKey(field) || def.fields().containsKey(column)) {
+            return false;
+        }
+        String prefix = db.ns() + "\u0000" + db.db() + "\u0000" + def.name() + "\u0000";
+        boolean[] written = {false};
+        scanRecordEntries(records(db), prefix, raw -> {
+            Document doc = docOf(def.name(), prefix, raw);
+            written[0] = doc != null && doc.current().isObject() && doc.current().asObject().containsKey(field);
+            return !written[0];
+        });
+        return !written[0];
+    }
+
+    /** CREATE EVENT não troca em silêncio outro evento de mesmo nome; DEFINE EVENT troca. */
+    private AxonValue runCreateEvent(DefineEvent de) {
+        if (!ds.isReplaying() && !session.restoring()) {
+            Catalog.TableDef def = db().catalog().table(de.table());
+            Catalog.EventDef current = def == null ? null : def.events().get(de.name());
+            if (current != null && !com.axonbase.parser.Render.stmt(de).equals(com.axonbase.parser.Render.stmt(
+                new Statement.DefineEvent(de.name(), de.table(), current.whenExpr(), current.then())))) {
+                throw errorStmt(Messages.get("stmt_event_exists", de.name(), de.table()));
+            }
+        }
+        return runDefineEvent(de);
+    }
+
+    private static Catalog.IndexDef indexOf(DefineIndex di) {
+        return new Catalog.IndexDef(di.name(), di.columns(), di.unique(), di.count(),
+            di.searchAnalyzer(), di.geo(), di.columnar(), di.vectorDimension(), di.vectorDistance(),
+            di.m(), di.efConstruction(), di.efSearch());
+    }
+
+    private static boolean sameIndex(Catalog.IndexDef current, Catalog.IndexDef wanted) {
+        return current.columns().equals(wanted.columns()) && current.unique() == wanted.unique()
+            && current.count() == wanted.count() && current.geo() == wanted.geo()
+            && current.columnar() == wanted.columnar()
+            && java.util.Objects.equals(current.searchAnalyzer(), wanted.searchAnalyzer())
+            && java.util.Objects.equals(current.vectorDimension(), wanted.vectorDimension())
+            && java.util.Objects.equals(current.vectorDistance(), wanted.vectorDistance())
+            && current.hnswM() == wanted.hnswM() && current.hnswEfc() == wanted.hnswEfc()
+            && current.hnswEfs() == wanted.hnswEfs();
+    }
+
     private AxonValue runDefineIndex(DefineIndex di) {
         Database db = db();
         Catalog.TableDef def = ensureTable(db, di.table());
@@ -6710,6 +6781,10 @@ return score;
 
     private AxonValue runDropIndex(Statement.DropIndex di) {
         Database db = db();
+        if (di.table() == null && db.catalog().tables().stream()
+            .filter(def -> def.indexes().containsKey(di.name())).count() > 1) {
+            throw errorStmt(Messages.get("stmt_drop_ambiguous", "INDEX", di.name()));
+        }
         for (Catalog.TableDef def : db.catalog().tables()) {
             if (di.table() != null && !di.table().equals(def.name())) {
                 continue;
@@ -6740,13 +6815,19 @@ return score;
 
     private AxonValue runDropEvent(Statement.DropEvent de) {
         Database db = db();
-        for (Catalog.TableDef def : db.catalog().tables()) {
-            if (def.events().remove(de.name()) != null) {
-                ds.removeControl(session, db.ns(), db.db(), ControlCommand.Kind.EVENT, def.name() + ":" + de.name());
-                return AxonValue.nul();
-            }
+        List<Catalog.TableDef> owners = db.catalog().tables().stream()
+            .filter(def -> de.table() == null || de.table().equals(def.name()))
+            .filter(def -> def.events().containsKey(de.name())).toList();
+        if (owners.isEmpty()) {
+            throw errorStmt(Messages.get("stmt_event_missing", de.name()));
         }
-        throw errorStmt(Messages.get("stmt_event_missing", de.name()));
+        if (owners.size() > 1) {
+            throw errorStmt(Messages.get("stmt_drop_ambiguous", "EVENT", de.name()));
+        }
+        Catalog.TableDef def = owners.get(0);
+        def.events().remove(de.name());
+        ds.removeControl(session, db.ns(), db.db(), ControlCommand.Kind.EVENT, def.name() + ":" + de.name());
+        return AxonValue.nul();
     }
 
     private AxonValue runDropAnalyzer(Statement.DropAnalyzer da) {

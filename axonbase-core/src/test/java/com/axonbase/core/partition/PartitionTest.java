@@ -284,6 +284,7 @@ class PartitionTest {
             try (TimeData db = TimeData.memory().threeDays()) {
                 assertTrue(fails(db, "CREATE INDEX onde ON TABLE events COLUMNS pos GEO").contains("onde"));
                 db.run("DEFINE ANALYZER pt LOWERCASE");
+                db.run("DEFINE TABLE other SCHEMALESS");
                 db.run("CREATE INDEX busca ON TABLE other COLUMNS txt SEARCH ANALYZER pt");
                 assertTrue(fails(db, "DEFINE PARTITION ON TABLE other FIELD at INTERVAL 1d").contains("busca"));
             }
