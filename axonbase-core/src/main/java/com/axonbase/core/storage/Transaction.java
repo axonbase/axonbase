@@ -481,7 +481,7 @@ public final class Transaction implements KvBackend {
 
     /**
      * Retrocede ao estado dos writes/deletes existente cando se creou o savepoint
-     * nomeado, descartando o savepoint e todos os creados despois del. As lecturas
+     * nomeado, mantendo ese savepoint e descartando os creados despois del. As lecturas
      * xa feitas (snapshot e versións) non se ven afectadas.
      */
     public void rollbackTo(String name) {
@@ -510,6 +510,8 @@ public final class Transaction implements KvBackend {
         deleted.addAll(target.deleted());
         dropped.clear();
         dropped.addAll(target.dropped());
+        // como no SQL, o ponto continua: dá para voltar a ele de novo
+        savepoints.push(target);
     }
 
     private void finish() {

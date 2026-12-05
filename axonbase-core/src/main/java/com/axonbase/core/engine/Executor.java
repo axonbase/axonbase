@@ -1278,7 +1278,10 @@ public final class Executor {
     }
 
     private AxonValue runReturn(Statement.Return r) {
-        return eval(r.value());
+        AxonValue value = eval(r.value());
+        // solto num script o RETURN só produz o valor; dentro de um bloco ele o encerra
+        returning = blockDepth > 0;
+        return value;
     }
 
     private AxonValue runIfElse(Statement.IfElse ie) {
@@ -8349,10 +8352,31 @@ return score;
         return AxonValue.array(list);
     }
 
+    private int blockDepth;
+    private boolean returning;
+
+    /**
+     * Um RETURN encerra o bloco e os blocos de IF que o contêm. Um bloco usado como valor (num LET, num campo)
+     * encerra só a si mesmo.
+     */
     private AxonValue block(Expr.Block b) {
         AxonValue result = AxonValue.nul();
-        for (Statement s : b.statements()) {
-            result = runStatement(s);
+        blockDepth++;
+        returning = false;
+        try {
+            for (Statement s : b.statements()) {
+                result = runStatement(s);
+                if (returning) {
+                    if (s instanceof Statement.Return || s instanceof Statement.IfElse) {
+                        break;
+                    }
+                    returning = false;
+                }
+            }
+        } finally {
+            if (--blockDepth == 0) {
+                returning = false;
+            }
         }
         return result;
     }

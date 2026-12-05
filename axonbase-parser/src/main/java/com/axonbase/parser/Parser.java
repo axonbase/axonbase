@@ -2253,9 +2253,18 @@ public final class Parser {
         return new Statement.IfElse(branches, elseExpr);
     }
 
+    /** {@code ERROR} seguido da mensagem; sem ela, {@code error} continua sendo um nome comum. */
+    private boolean atErrorStatement() {
+        Token next = peek(1);
+        return atWord("error") && next != null && (next.is(STRING) || next.is(PARAM) || next.is(IDENT));
+    }
+
     private Expr parseExprOrBlock() {
         if (at(TokenType.LBRACE)) {
             return parseObjectOrSet();
+        }
+        if (atErrorStatement()) {
+            return new Expr.Block(List.of(parseErrorStmt()));
         }
         return parseExpr();
     }
@@ -3060,7 +3069,7 @@ public final class Parser {
             take();
             return new Expr.ObjectLit(List.of());
         }
-        if (peek().is(KEYWORD) && isStatementKeyword(peek())) {
+        if (atErrorStatement() || peek().is(KEYWORD) && isStatementKeyword(peek())) {
             return parseBlockBody();
         }
         if (isObjectLiteralAhead()) {
