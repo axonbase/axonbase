@@ -241,7 +241,8 @@ class DebuggerTest {
     @Test
     void semDepuracaoOPrazoContinuaValendo() {
         String src = "def main():\n    while True:\n        pass\n";
-        PlLimits lim = Pl.limites().prazoNanos(100_000_000L);
+        // sem folga de passos, uma máquina rápida os esgotaria antes do prazo
+        PlLimits lim = Pl.limites().maxPassos(Long.MAX_VALUE / 2).prazoNanos(100_000_000L);
         PlLimitError e = assertThrows(PlLimitError.class, () -> Pl.run(src, "main", lim, null,
                 new PlHostMemoria(), null));
         assertEquals(PlLimitError.Tipo.TEMPO, e.limite());

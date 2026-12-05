@@ -939,8 +939,11 @@ public final class Parser {
         if (s.joins().isEmpty()) {
             return s;
         }
+        // lista, variável ou subconsulta não têm nome de tabela: o apelido continua sendo o qualificador
+        boolean namedFrom = tableNameOf(s.from()) != null;
         List<Join> joins = s.joins().stream()
-            .map(j -> new Join(j.source(), j.left(), j.right(), j.kind(), null, null)).toList();
+            .map(j -> new Join(j.source(), j.left(), j.right(), j.kind(),
+                tableNameOf(j.source()) == null ? j.alias() : null, namedFrom ? null : j.fromAlias())).toList();
         return new Statement.Select(s.fields(), s.valueOnly(), s.only(), s.from(), s.cond(), s.orders(), s.group(),
             s.limit(), s.start(), s.fetch(), joins, s.timeTravel(), s.having(), s.groupAll());
     }
@@ -1004,7 +1007,10 @@ public final class Parser {
                 continue;
             }
             String table = tableNameOf(aliases.get(token.text()));
-            if (joined && table != null) {
+            if (joined && table == null) {
+                continue;
+            }
+            if (joined) {
                 tokens.set(i, new Token(IDENT, table, token.start(), token.end(), token.literal()));
             } else {
                 tokens.remove(i + 1);

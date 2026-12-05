@@ -1365,7 +1365,7 @@ public final class AxonServer {
                         result = done.value();
                         failure = done.failure();
                         if (failure != null) {
-                            error = failure.getMessage();
+                            error = describe(failure);
                             outcomeUnknown = failure instanceof com.axonbase.core.cluster.CommitOutcomeUnknownException;
                         }
                     }
@@ -1382,7 +1382,7 @@ public final class AxonServer {
                     result = executeTracked(run, body, s);
                 } catch (RuntimeException e) {
                     failure = e;
-                    error = e.getMessage();
+                    error = describe(e);
                     outcomeUnknown = e instanceof com.axonbase.core.cluster.CommitOutcomeUnknownException;
                 }
             }
@@ -1400,6 +1400,11 @@ public final class AxonServer {
                 json(resp, 200, AxonJson.write(result));
             }
         }
+    }
+
+    /** Uma falha sem mensagem continua sendo falha: responde o tipo dela. */
+    private static String describe(Throwable failure) {
+        return failure.getMessage() != null ? failure.getMessage() : failure.getClass().getSimpleName();
     }
 
     /**

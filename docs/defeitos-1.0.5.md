@@ -35,7 +35,8 @@ Regra geral: **nada pode ser aceito e ignorado, nem falhar em silêncio**. Quand
    - A escrita na tabela passa a manter uma entrada por linha. O custo não foi medido.
 
 9. **Índice `UNIQUE` não era usado com parâmetro.** **Corrigido** para parâmetro e literal à esquerda.
-   - Para valor numérico (ou texto numérico) com parâmetro ou literal à esquerda, o `UNIQUE` só é usado quando a coluna declara o tipo do valor. Sem o tipo, a tabela é varrida.
+   - Para número ou texto numérico com parâmetro ou literal à esquerda, a tabela é varrida. A exceção é o texto numérico em coluna declarada como texto.
+   - Com literal à direita numa coluna `float`, `number`, `decimal` ou `double`, a tabela é varrida. Numa coluna `int`, o índice só atende um inteiro escrito sem casas decimais. Isso muda o plano em relação à 1.0.4, que podia esconder a linha.
    - **Não mudado:** `IN` de um item e `UNIQUE` de duas colunas continuam varrendo.
    - **Pendente:** `coluna = 1` (literal à direita) num `UNIQUE` sem tipo declarado continua sem alcançar outro registro que guarde o texto `'1.0'`, como na 1.0.4.
    - O índice deixou de ser consultado quando a origem não é a tabela inteira (`FROM t:1 WHERE ...`).
@@ -72,6 +73,15 @@ Regra geral: **nada pode ser aceito e ignorado, nem falhar em silêncio**. Quand
     - Uma vez iniciado, o `DROP INDEX` termina, e a resposta é o resultado dele.
     - Se o processo cair no meio, o reinício reconstrói o índice.
     - **Não mudado:** as chaves ainda são lidas e apagadas uma a uma, e o comando segura as escritas do banco de dados enquanto roda. Remover por faixa seria o próximo passo.
+
+## Achados da revisão antes da publicação
+
+1. `UNIQUE` em coluna numérica escondia a linha (`10` gravado como `10.0`), e `UPDATE` e `DELETE` respondiam sucesso sem efeito. **Corrigido** (item 9). O índice sem `UNIQUE` já devolvia o mesmo que a varredura nesses tipos e agora tem teste.
+2. `JOIN` com variável, lista ou subconsulta como origem era recusado. **Voltou a ser aceito**, com apelido ou, para variável, pelo nome dela.
+3. Repetir o `CREATE INDEX` simples reconstruía o índice. **Corrigido:** com a mesma definição e o índice pronto, nada é feito.
+4. Falha sem mensagem no `/sql` não gerava resposta de erro. **Corrigido:** responde `ERR` com o tipo da falha.
+5. `ORDER BY` e `HAVING` pelo nome implícito do agregado (`count`) eram recusados em junção. **Corrigido**.
+6. O teste `semDepuracaoOPrazoContinuaValendo`, do AxonPL (a linguagem procedural do AxonBase), falhava em máquina rápida porque o limite de passos chegava antes do prazo. **Corrigido no teste**, que agora deixa só o prazo capaz de interromper. O motor não mudou.
 
 ## Menores
 

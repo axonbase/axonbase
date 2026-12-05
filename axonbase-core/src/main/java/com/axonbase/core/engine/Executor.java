@@ -3311,13 +3311,36 @@ public final class Executor {
     }
 
     private static JoinSide joinSide(Expr side) {
-        if (side instanceof Expr.Idiom i && i.base() instanceof Expr.Ident base && !i.parts().isEmpty()
+        if (side instanceof Expr.Idiom i && !i.parts().isEmpty()
             && i.parts().get(0) instanceof Expr.Part.Field first) {
+            // $variavel.campo qualifica pelo nome da variável
+            String base = i.base() instanceof Expr.Ident id ? id.name()
+                : i.base() instanceof Expr.Param p ? p.name() : null;
+            if (base == null) {
+                return null;
+            }
             Expr path = new Expr.Ident(first.name());
-            return new JoinSide(base.name(), i.parts().size() == 1 ? path
+            return new JoinSide(base, i.parts().size() == 1 ? path
                 : new Expr.Idiom(path, i.parts().subList(1, i.parts().size())));
         }
         return null;
+    }
+
+    /** O nome da origem do FROM numa junção; lista ou variável sem apelido usa o que o primeiro ON escreve. */
+    private String fromQualifier(Statement.Select sel) {
+        String table = tableName(sel.from());
+        if (!table.isEmpty()) {
+            return table;
+        }
+        Statement.Join first = sel.joins().get(0);
+        String joined = first.alias() != null ? first.alias() : tableName(first.source());
+        for (Expr side : List.of(first.left(), first.right())) {
+            JoinSide named = joinSide(side);
+            if (named != null && !joined.isEmpty() && !named.qualifier().equals(joined)) {
+                return named.qualifier();
+            }
+        }
+        return sel.from() instanceof Expr.Param p ? p.name() : "";
     }
 
     /**
@@ -3330,7 +3353,7 @@ public final class Executor {
         }
         List<String> qualifiers = new ArrayList<>();
         String fromAlias = sel.joins().get(0).fromAlias();
-        qualifiers.add(fromAlias != null ? fromAlias : tableName(sel.from()));
+        qualifiers.add(fromAlias != null ? fromAlias : fromQualifier(sel));
         boolean masking = masksColumns();
 
         List<Document> fromDocs = new ArrayList<>(sourceDocs(db, sel.from()));
@@ -3345,8 +3368,17 @@ public final class Executor {
             if (join.kind() != null && !"left".equals(join.kind())) {
                 throw errorStmt(Messages.get("stmt_join_kind", join.kind().toUpperCase(java.util.Locale.ROOT)));
             }
+            // origem que não é tabela e sem apelido: no ON, a coluna solta é dela
+            boolean unnamed = join.alias() == null && tableName(join.source()).isEmpty();
             JoinSide a = joinSide(join.left());
             JoinSide b = joinSide(join.right());
+            String own = join.source() instanceof Expr.Param p ? p.name() : "";
+            if (unnamed && a == null && join.left() instanceof Expr.Ident) {
+                a = new JoinSide(own, join.left());
+            }
+            if (unnamed && b == null && join.right() instanceof Expr.Ident) {
+                b = new JoinSide(own, join.right());
+            }
             if (a == null || b == null) {
                 throw errorStmt(Messages.get("stmt_join_on"));
             }
@@ -3433,6 +3465,12 @@ public final class Executor {
         sel.fields().forEach(f -> checkJoinColumn(f, qualifiers, Set.of()));
         checkJoinColumn(sel.cond(), qualifiers, Set.of());
         sel.group().forEach(g -> checkJoinColumn(g, qualifiers, outputs));
+        // o agregado sem apelido responde pelo nome implícito, como numa tabela só
+        for (Expr f : sel.fields()) {
+            if (!(f instanceof Expr.Alias) && GroupAggregation.containsAggregate(f)) {
+                outputs.add(fieldName(f));
+            }
+        }
         checkJoinColumn(sel.having(), qualifiers, outputs);
         sel.orders().forEach(o -> checkJoinColumn(o.field(), qualifiers, outputs));
     }
@@ -4686,15 +4724,23 @@ return score;
         }
     }
 
-    /** A coluna declara o tipo do valor procurado, então não há a outra escrita do mesmo número. */
-    private static boolean declaresTypeOf(Catalog.TableDef def, Equality eq) {
+    /**
+     * A chave do UNIQUE só alcança a escrita exata do valor, e o WHERE iguala {@code 10}, {@code 10.0} e
+     * {@code '10'}: diz se, para um número ou texto numérico, o índice devolve o mesmo que a varredura. Na dúvida,
+     * varre.
+     */
+    private static boolean uniqueKeyIsEnough(Catalog.TableDef def, Equality eq, boolean literalRight) {
         Catalog.FieldDef field = def.fields().get(eq.column());
-        if (field == null || field.type() == null) {
+        String type = field == null || field.type() == null ? ""
+            : String.valueOf(field.type()).toLowerCase(java.util.Locale.ROOT);
+        if (!literalRight) {
+            return eq.value().isString() && type.matches("(string|text|varchar|char).*");
+        }
+        // o literal à direita já usava o índice; numa coluna numérica só o inteiro gravado como inteiro é seguro
+        if (type.matches("(float|double|decimal|number|numeric).*")) {
             return false;
         }
-        String type = String.valueOf(field.type()).toLowerCase(java.util.Locale.ROOT);
-        return eq.value().isNumber() ? type.matches("(int|integer|bigint|float|double|decimal|number|numeric).*")
-            : type.matches("(string|text|varchar|char).*");
+        return !type.matches("(int|integer|bigint).*") || eq.value().isNumber() && eq.value().toString().matches("-?\\d+");
     }
 
     /** Igualdade sobre unha columna con índice único. */
@@ -4707,10 +4753,8 @@ return score;
         if (def == null) {
             return null;
         }
-        // número e texto numérico são iguais no WHERE, e a chave do UNIQUE só alcança a escrita exata: sem o tipo
-        // declarado, só o literal à direita (o que já usava o índice) continua por ele
         boolean literalRight = sel.cond() instanceof Expr.Binary eq && eq.right() instanceof Expr.Literal;
-        if (!literalRight && looksNumeric(field.value()) && !declaresTypeOf(def, field)) {
+        if (looksNumeric(field.value()) && !uniqueKeyIsEnough(def, field, literalRight)) {
             return null;
         }
         return def.indexes().values().stream().filter(Catalog.IndexDef::ready)
@@ -5596,6 +5640,11 @@ return score;
                 current.columnar(), current.vectorDimension());
         if (current != null && !upgrade && !sameIndex(current, indexOf(withEntries(di)))) {
             throw errorStmt(Messages.get("stmt_index_exists", di.name(), di.table()));
+        }
+        // repetir o índice simples que já está pronto não o reconstrói
+        if (current != null && current.ready() && withEntries(di) != di && sameIndex(current, indexOf(withEntries(di)))
+            && records(db).get(equalityOnlyKey(db, di.table(), di.name())).isPresent()) {
+            return AxonValue.nul();
         }
         return runDefineIndex(di);
     }

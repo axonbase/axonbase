@@ -113,4 +113,20 @@ class QueryTimeoutWriteTest {
             server.stop();
         }
     }
+
+    @Test
+    void falhaSemMensagemNuncaViraSucesso() throws Exception {
+        // expressão funda demais: a pilha estoura e o erro não traz mensagem
+        String sql = "SELECT VALUE " + "(".repeat(100_000) + "1" + ")".repeat(100_000);
+        AxonServer server = AxonServer.start(datastore(), "segredo-de-teste",
+            ServerConfig.load(Path.of("nao-existe.conf"), Map.of("AXON_PORT", "0", "AXON_REQUIRE_AUTH", "false",
+                "AXON_QUERY_TIMEOUT", "60000")));
+        try {
+            String body = post(server, "/sql", sql);
+
+            assertTrue(body.contains("\"ERR\"") && body.contains("StackOverflowError"), body);
+        } finally {
+            server.stop();
+        }
+    }
 }
