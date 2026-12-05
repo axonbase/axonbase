@@ -5,6 +5,7 @@ import com.axonbase.core.engine.IndexBuilder;
 import com.axonbase.core.partition.cold.ColdStore;
 import com.axonbase.core.partition.cold.FileSystemColdStore;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Uma falha da camada fria durante a construção de um índice não pode custar o índice. */
 @DisplayName("Índices com a camada fria fora")
+@Tag("lento")
 class ColdIndexBuildTest {
 
     private static final String MARKER = "IXB|test|dev|events|quem";

@@ -1,6 +1,7 @@
 package com.axonbase.core.cluster;
 
 import com.axonbase.core.storage.MemoryBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -23,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DisplayName("Raft: líder novo sobre seguidor antigo")
 @Timeout(120)
+@Tag("lento")
 class RaftLegacyFollowerTest {
 
     @TempDir

@@ -6,6 +6,7 @@ import com.axonbase.core.engine.IndexBuilder;
 import com.axonbase.core.storage.KvBackend;
 import com.axonbase.core.storage.MemoryBackend;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * pronto e, se falhar, não deixa nada para trás.
  */
 @DisplayName("Índice criado em segundo plano")
+@Tag("lento")
 class OnlineIndexBuildTest {
 
     private static final int ROWS = 3000;

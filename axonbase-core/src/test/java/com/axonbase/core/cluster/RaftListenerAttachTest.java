@@ -1,6 +1,7 @@
 package com.axonbase.core.cluster;
 
 import com.axonbase.core.storage.MemoryBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -18,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * ficar fora do que o listener recebe, ou o catálogo em memória fica para trás até a próxima definição.
  */
 @DisplayName("Cluster: acoplar o listener não perde lote aplicado antes ou durante")
+@Tag("lento")
 class RaftListenerAttachTest {
 
     @TempDir

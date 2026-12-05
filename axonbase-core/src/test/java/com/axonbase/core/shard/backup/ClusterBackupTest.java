@@ -11,6 +11,7 @@ import com.axonbase.core.shard.ShardTestCluster;
 import com.axonbase.core.shard.SlotHash;
 import com.axonbase.value.AxonJson;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Shards: backup do cluster e restauração a um instante")
+@Tag("lento")
 class ClusterBackupTest {
 
     @TempDir

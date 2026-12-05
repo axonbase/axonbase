@@ -3,6 +3,7 @@ package com.axonbase.core.cluster;
 import com.axonbase.core.Session;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.engine.IndexBuilder;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * replicado direto no consenso.
  */
 @DisplayName("Cluster: chave primária e UNIQUE depois da troca de líder")
+@Tag("lento")
 class ClusterUniqueFailoverTest {
 
     @TempDir

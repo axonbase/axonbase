@@ -2,6 +2,7 @@ package com.axonbase.core.cluster;
 
 import com.axonbase.core.storage.MemoryBackend;
 import com.axonbase.core.storage.RocksDbBackend.SyncMode;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -17,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Cluster: desfecho desconhecido e sincronização do log")
+@Tag("lento")
 class ClusterOutcomeTest {
 
     @TempDir

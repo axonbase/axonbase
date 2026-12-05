@@ -3,6 +3,7 @@ package com.axonbase.server;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.value.AxonJson;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** O aperto de mão do Model Context Protocol, como um cliente padrão o faz, sem abrir acesso anônimo. */
+@Tag("lento")
 class McpProtocolTest {
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();

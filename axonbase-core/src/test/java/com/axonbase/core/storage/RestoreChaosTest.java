@@ -1,5 +1,6 @@
 package com.axonbase.core.storage;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DisplayName("Caos: queda durante a restauração")
 @Timeout(600)
+@Tag("lento")
 class RestoreChaosTest {
 
     private static final long SEED = Long.getLong("axon.chaos.seed", 20261126L);

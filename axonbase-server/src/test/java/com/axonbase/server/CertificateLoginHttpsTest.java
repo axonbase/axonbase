@@ -2,6 +2,7 @@ package com.axonbase.server;
 
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.security.AuthCatalog;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** /certificate/login sobre TLS com certificado do cliente: o parâmetro user não troca a identidade do certificado. */
+@Tag("lento")
 class CertificateLoginHttpsTest {
 
     @TempDir

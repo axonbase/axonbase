@@ -1,6 +1,7 @@
 package com.axonbase.core.dr;
 
 import com.axonbase.core.cluster.ColdBaseFixture;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -17,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("DR: restauração de uma base com camada fria")
+@Tag("lento")
 class DrColdRestoreTest {
 
     @TempDir

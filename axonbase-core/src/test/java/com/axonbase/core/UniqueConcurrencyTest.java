@@ -3,6 +3,7 @@ package com.axonbase.core;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.engine.IndexBuilder;
 import com.axonbase.core.storage.RocksDbBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("UNIQUE sob escritas simultâneas fora de transação")
+@Tag("lento")
 class UniqueConcurrencyTest {
 
     private static final int ROUNDS = 50;

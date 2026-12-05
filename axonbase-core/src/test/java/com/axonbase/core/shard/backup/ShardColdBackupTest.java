@@ -1,6 +1,7 @@
 package com.axonbase.core.shard.backup;
 
 import com.axonbase.core.engine.Datastore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -13,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @DisplayName("Shards: backup com camada fria")
 @Timeout(300)
+@Tag("lento")
 class ShardColdBackupTest {
 
     @TempDir

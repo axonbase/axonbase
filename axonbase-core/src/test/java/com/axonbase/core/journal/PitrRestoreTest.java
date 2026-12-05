@@ -4,6 +4,7 @@ import com.axonbase.core.hlc.HlcTimestamp;
 import com.axonbase.core.hlc.HybridClock;
 import com.axonbase.core.storage.PhysicalBackups;
 import com.axonbase.core.storage.RocksDbBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Restauração a um instante: backup físico mais o journal, comparado a um modelo de referência")
+@Tag("lento")
 class PitrRestoreTest {
 
     @TempDir

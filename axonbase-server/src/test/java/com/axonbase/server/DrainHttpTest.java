@@ -7,6 +7,7 @@ import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.storage.MemoryBackend;
 import com.axonbase.value.AxonJson;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Servidor: drenar o líder sem erro visível ao cliente HTTP")
 @Timeout(180)
+@Tag("lento")
 class DrainHttpTest {
 
     @TempDir

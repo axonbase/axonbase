@@ -12,6 +12,7 @@ import com.axonbase.core.storage.MemoryBackend;
 import com.axonbase.core.storage.VersionedKvBackend;
 import com.axonbase.value.AxonJson;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -34,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * readiness e status realmente reportam.
  */
 @DisplayName("Servidor: NOT_LEADER e status de cluster")
+@Tag("lento")
 class ClusterEndpointTest {
 
     private static final HttpClient HTTP = HttpClient.newBuilder()

@@ -1,5 +1,6 @@
 package com.axonbase.core.storage;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * backup listado precisa verificar e um backup novo precisa funcionar.
  */
 @DisplayName("Queda no meio de um backup e no meio de uma troca de base (kill -9)")
+@Tag("lento")
 class PhysicalBackupCrashTest {
 
     @TempDir

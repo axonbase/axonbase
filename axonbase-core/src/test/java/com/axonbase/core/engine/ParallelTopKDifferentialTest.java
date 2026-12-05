@@ -2,6 +2,7 @@ package com.axonbase.core.engine;
 
 import com.axonbase.core.Session;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -13,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("ORDER BY/LIMIT e filtros sem índice em paralelo: mesmo resultado de ordenar tudo e cortar")
+@Tag("lento")
 class ParallelTopKDifferentialTest {
 
     private static final int ROWS = ParallelScan.SEQUENTIAL_HEAD + 7_000;

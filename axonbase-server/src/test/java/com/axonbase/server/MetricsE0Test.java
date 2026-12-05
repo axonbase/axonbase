@@ -5,6 +5,7 @@ import com.axonbase.core.cluster.ClusterConfig;
 import com.axonbase.core.cluster.ClusterRole;
 import com.axonbase.core.cluster.ClusterRuntime;
 import com.axonbase.core.engine.Datastore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
@@ -21,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Métricas e /version da E0. */
+@Tag("lento")
 class MetricsE0Test {
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();

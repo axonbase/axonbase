@@ -1,6 +1,7 @@
 package com.axonbase.core.cluster;
 
 import com.axonbase.core.storage.PhysicalBackups;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DisplayName("Caos: líder morto, rede partida e queda durante o backup")
 @Timeout(600)
+@Tag("lento")
 class ClusterChaosTest {
 
     private static final long ELECTION_LIMIT_MILLIS = 10_000;

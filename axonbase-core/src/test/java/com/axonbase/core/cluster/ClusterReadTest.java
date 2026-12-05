@@ -1,5 +1,6 @@
 package com.axonbase.core.cluster;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -17,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @DisplayName("Cluster: leitura em seguidores")
+@Tag("lento")
 class ClusterReadTest {
 
     @TempDir

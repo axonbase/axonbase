@@ -11,6 +11,7 @@ import com.axonbase.core.engine.SagaLedger;
 import com.axonbase.core.security.AuthCatalog;
 import com.axonbase.value.AxonJson;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** API de gestão /admin/v1 (E0, P3). */
+@Tag("lento")
 class AdminV1Test {
 
     private static final HttpClient HTTP = HttpClient.newBuilder()

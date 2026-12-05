@@ -3,6 +3,7 @@ package com.axonbase.core.cluster;
 import com.axonbase.core.Session;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.storage.RocksDbBackend;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -16,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Em cluster o CREATE avulso é uma transação do líder: o atalho da ausência conferida no commit não entra. */
 @DisplayName("Cluster: CREATE continua procurando o id antes de escrever")
+@Tag("lento")
 class CreateAbsenceClusterTest {
 
     @TempDir

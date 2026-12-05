@@ -3,6 +3,7 @@ package com.axonbase.core.partition;
 import com.axonbase.core.Session;
 import com.axonbase.core.storage.VersionConflictException;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** E4, fatia 1: partição por tempo (escrita, leitura com poda, índices, transações e remoção). */
 @DisplayName("Partição por tempo")
+@Tag("lento")
 class PartitionTest {
 
     @TempDir

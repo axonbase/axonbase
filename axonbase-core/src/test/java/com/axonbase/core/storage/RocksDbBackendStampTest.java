@@ -3,6 +3,7 @@ package com.axonbase.core.storage;
 import com.axonbase.core.cluster.CommittedBatch;
 import com.axonbase.core.hlc.HlcTimestamp;
 import com.axonbase.core.hlc.HybridClock;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Carimbo HLC no commit do armazenamento")
+@Tag("lento")
 class RocksDbBackendStampTest {
 
     @TempDir

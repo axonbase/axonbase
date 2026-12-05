@@ -2,6 +2,7 @@ package com.axonbase.core.cluster;
 
 import com.axonbase.common.AxonError;
 import com.axonbase.core.partition.ColdTier;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -16,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Restauração fora de linha de um nó de cluster com camada fria")
+@Tag("lento")
 class ColdOfflineRestoreTest {
 
     @TempDir

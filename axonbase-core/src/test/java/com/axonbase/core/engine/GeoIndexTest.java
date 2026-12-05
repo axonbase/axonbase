@@ -2,6 +2,7 @@ package com.axonbase.core.engine;
 
 import com.axonbase.core.storage.MemoryBackend;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -18,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Índice GEO sobre H3: chaves, consultas e marcadores")
+@Tag("lento")
 class GeoIndexTest {
 
     private final MemoryBackend kv = new MemoryBackend();

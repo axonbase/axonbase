@@ -13,6 +13,7 @@ import com.axonbase.core.shard.backup.ShardJournalHooks;
 import com.axonbase.core.storage.RocksDbBackend;
 import com.axonbase.value.AxonJson;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Shards: gateway e nós de shard por HTTP")
+@Tag("lento")
 class ShardGatewayHttpTest {
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();

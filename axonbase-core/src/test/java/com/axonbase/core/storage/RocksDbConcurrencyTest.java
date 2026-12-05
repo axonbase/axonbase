@@ -1,5 +1,6 @@
 package com.axonbase.core.storage;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -25,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Concorrência, durabilidade e atomicidade do backend RocksDB sem monitor global. */
+@Tag("lento")
 class RocksDbConcurrencyTest {
 
     @TempDir

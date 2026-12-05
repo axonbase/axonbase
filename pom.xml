@@ -64,6 +64,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.release>21</maven.compiler.release>
         <junit.jupiter.version>5.11.3</junit.jupiter.version>
+        <!-- vazio: roda tudo; o perfil "rapido" deixa de fora as classes marcadas com @Tag("lento") -->
+        <testes.excluidos></testes.excluidos>
     </properties>
 
     <dependencyManagement>
@@ -79,6 +81,14 @@
 
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.4</version>
+                <configuration>
+                    <excludedGroups>${testes.excluidos}</excludedGroups>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-source-plugin</artifactId>
@@ -117,6 +127,12 @@
     </build>
 
     <profiles>
+        <profile>
+            <id>rapido</id>
+            <properties>
+                <testes.excluidos>lento</testes.excluidos>
+            </properties>
+        </profile>
         <profile>
             <id>central-publishing</id>
             <build>

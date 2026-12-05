@@ -18,6 +18,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
  * disputando com a replicação, e um nó sozinho não paga esse custo.
  */
 @DisplayName("Servidor: leitura em cluster sem esperar o consenso")
+@Tag("lento")
 class ClusterReadLockTest {
 
     @TempDir

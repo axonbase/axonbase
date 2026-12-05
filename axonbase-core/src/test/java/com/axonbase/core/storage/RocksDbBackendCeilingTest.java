@@ -3,6 +3,7 @@ package com.axonbase.core.storage;
 import com.axonbase.core.cluster.CommittedBatch;
 import com.axonbase.core.hlc.HlcTimestamp;
 import com.axonbase.core.hlc.HybridClock;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Persistência do HLC por teto periódico")
+@Tag("lento")
 class RocksDbBackendCeilingTest {
 
     private static final long START = 1_790_000_000_000L;

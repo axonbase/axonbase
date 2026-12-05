@@ -9,6 +9,7 @@ import com.axonbase.server.auth.TrustStoreRegistry;
 import com.axonbase.server.auth.UserStore;
 import com.axonbase.value.AxonJson;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** certificate.complete: o usuário vem do certificado; sem identidade no certificado só vale usuário com FINGERPRINT. */
+@Tag("lento")
 class CertificateIdentityRpcTest {
 
     @TempDir

@@ -7,9 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** Limites de execucao: passos, tempo, profundidade, memoria e cancelamento. */
+@Tag("lento")
 class LimitsTest {
 
     private static PlLimitError limite(String src, PlLimits lim) {

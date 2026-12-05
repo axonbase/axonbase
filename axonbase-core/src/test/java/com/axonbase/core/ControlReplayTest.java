@@ -12,6 +12,7 @@ import com.axonbase.core.control.ControlStore;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.storage.MemoryBackend;
 import com.axonbase.value.AxonValue;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * snapshot de controle no storage.
  */
 @DisplayName("Cluster: catálogo reconstruído do log e do snapshot")
+@Tag("lento")
 class ControlReplayTest {
 
     private static Session session() {
