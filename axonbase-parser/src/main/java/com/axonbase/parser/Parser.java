@@ -1021,6 +1021,29 @@ public final class Parser {
         return changed;
     }
 
+    /**
+     * Um SELECT sem FROM só vale quando nada na lista lê um campo: literais, parâmetros e funções.
+     * Com {@code SELECT nome} (esqueceu o FROM) o erro continua.
+     */
+    private static boolean constantOnly(List<Expr> fields) {
+        return !fields.isEmpty() && fields.stream().allMatch(Parser::isConstant);
+    }
+
+    private static boolean isConstant(Expr e) {
+        return switch (e) {
+            case Expr.Literal l -> true;
+            case Expr.Param p -> true;
+            case Expr.Alias a -> isConstant(a.expr());
+            case Expr.Call c -> c.args().stream().allMatch(Parser::isConstant);
+            case Expr.Unary u -> isConstant(u.operand());
+            case Expr.Binary b -> isConstant(b.left()) && isConstant(b.right());
+            case Expr.Cast c -> isConstant(c.operand());
+            case Expr.ArrayLit a -> a.items().stream().allMatch(Parser::isConstant);
+            case Expr.ObjectLit o -> o.entries().stream().allMatch(en -> isConstant(en.value()));
+            default -> false;
+        };
+    }
+
     private Statement.Select parseSelectOnce(Map<String, Expr> aliases) {
         boolean valueOnly = matchKeyword("value");
         List<Expr> fields = new ArrayList<>();
@@ -1053,7 +1076,8 @@ public final class Parser {
             from = atWord("type") && peek(1).is(COLON_COLON) ? parsePrimary() : parseTarget();
             fromAlias = consumeAlias();
             noteAlias(aliases, fromAlias, from);
-        } else if (valueOnly) {
+        } else if (valueOnly || constantOnly(fields)) {
+            // SELECT 1, SELECT 'keep alive', SELECT NOW(): consultas de teste de conexão de DataGrip, DBeaver e pools
             from = null;
         } else {
             throw error(Messages.get("parser_select_expected_from"));

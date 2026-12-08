@@ -644,4 +644,14 @@ class AxonQlTest {
         // identificadores chamados exists continuam valendo, com a caixa que o texto trouxe
         assertRoundTrip("SELECT Exists FROM exists");
     }
+
+    @Test
+    @DisplayName("SELECT sem FROM só com constantes (teste de conexão de ferramentas)")
+    void selectSemFromComConstantes() {
+        assertRoundTrip("SELECT 1");
+        assertRoundTrip("SELECT \"keep alive\"");
+        assertRoundTrip("SELECT 1 AS um");
+        assertThrows(AxonError.class, () -> AxonQl.parse("SELECT nome"));
+        assertThrows(AxonError.class, () -> AxonQl.parse("SELECT nome, 1"));
+    }
 }
