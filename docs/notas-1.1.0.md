@@ -29,7 +29,7 @@ SELECT * FROM pedido BEFORE (TIMESTAMP => '2026-12-08T10:00:00Z');
 
 ## Custo
 
-Desligado, a escrita não muda: cada commit consulta um conjunto vazio de bancos de dados com histórico. Ligado, cada registro alterado custa uma leitura do valor anterior e duas gravações pequenas, e o histórico ocupa disco durante a retenção. O custo de escrita ligado ainda **não foi medido** em máquina dedicada (variantes `records` e `history` do `WriteCostBench` e o script `scripts/bench-time-travel.sh` estão prontos para a rodada no GCP).
+Desligado, a escrita não muda: cada commit consulta um conjunto vazio de bancos de dados com histórico. Ligado, cada registro alterado custa uma leitura do valor anterior e duas gravações pequenas, e o histórico ocupa disco durante a retenção. Em máquina dedicada do GCP (c2d-standard-8), a vazão de escrita com o recurso ligado ficou de 7% a 24% abaixo da desligada, conforme o número de escritores; os números estão em [escala-e-durabilidade.md](escala-e-durabilidade.md#custo-de-escrita-do-time-travel-110). O custo da escrita com o recurso desligado não foi medido em separado.
 
 ## Limites que continuam
 

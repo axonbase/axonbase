@@ -49,7 +49,7 @@ SELECT * FROM pedido BEFORE (TIMESTAMP => '2026-12-08T10:00:00Z');
 
 Com o recurso ligado, cada escrita grava, no mesmo lote atômico, a **imagem anterior** de cada registro (ou a marca de que ele não existia), com o carimbo do commit. O estado de um registro no instante T é a imagem anterior da primeira alteração depois de T; sem alteração depois de T, vale o valor atual.
 
-- O custo é uma leitura do valor anterior e duas gravações pequenas por registro alterado, só nos bancos de dados ligados. O custo medido fica em [escala-e-durabilidade.md](escala-e-durabilidade.md).
+- O custo é uma leitura do valor anterior e duas gravações pequenas por registro alterado, só nos bancos de dados ligados. Em máquina dedicada do GCP, a vazão de escrita ligada ficou de 7% a 24% abaixo da desligada; veja [escala-e-durabilidade.md](escala-e-durabilidade.md#custo-de-escrita-do-time-travel-110).
 - O histórico ocupa disco: cada alteração guarda uma cópia do registro anterior durante a retenção. Acompanhe pelas métricas.
 - O armazenamento em disco (RocksDB) e o em memória (`--path memory`) guardam o histórico. O armazenamento WAL (Write-Ahead Log) legado não guarda.
 
