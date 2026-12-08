@@ -977,6 +977,11 @@ public final class Datastore {
         return programs;
     }
 
+    /** O armazenamento, se ele sabe guardar o histórico de versões (Time Travel); {@code null} se não sabe. */
+    public VersionedKvBackend historyBackend() {
+        return backend instanceof VersionedKvBackend versioned && versioned.supportsHistory() ? versioned : null;
+    }
+
     /** Banco existente ou {@code null} (não cria). */
     public Database findDatabase(String ns, String db) {
         ConcurrentMap<String, Database> dbs = namespaces.get(ns);
@@ -1798,6 +1803,11 @@ public final class Datastore {
             throw AxonError.internal(Messages.get("stmt_cluster_backup_invalid"));
         }
         clearAll();
+        // o estado foi trocado por inteiro: o histórico de versões de antes não descreve mais o passado
+        VersionedKvBackend history = historyBackend();
+        if (history != null) {
+            history.resetHistory();
+        }
         backend.put(RESTORE_PENDING_KEY, new byte[] {1});
         backend.flush();
         java.util.Base64.Decoder b64 = java.util.Base64.getDecoder();

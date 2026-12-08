@@ -43,6 +43,9 @@ import java.util.concurrent.locks.LockSupport;
  * <li>{@code journal-sync4m}: sincroniza a cada 4 MB, além de a cada segundo.</li>
  * <li>{@code journal-sync200ms}: sincroniza a cada 200 ms.</li>
  * <li>{@code journal-pause50ms}: a thread de escrita dorme 50 ms, em vez de 10, quando a fila esvazia.</li>
+ * <li>{@code records} e {@code history}: o custo do histórico de versões (Time Travel). Os dois gravam chaves de
+ *     registro ({@code app\0main\0pessoa\0...}); {@code history} liga o histórico do banco de dados e {@code records}
+ *     não. A diferença entre eles é o custo de ligar o Time Travel.</li>
  * </ul>
  */
 public final class WriteCostBench {
@@ -150,10 +153,17 @@ public final class WriteCostBench {
         if (variant.equals("copy-only")) {
             db.commitSink(new CopyOnly());
         }
+        boolean recordKeys = variant.equals("history") || variant.equals("records");
+        String recordPrefix = recordKeys ? "app\u0000main\u0000pessoa\u0000" : "";
         Datastore ds = sql ? new Datastore(db) : null;
         if (ds != null) {
             ds.createDatabase("app", "main");
             ds.execute("DEFINE TABLE pessoa SCHEMALESS;", session(), null);
+            if (variant.equals("history")) {
+                ds.execute("ALTER DATABASE SET TIME TRAVEL true RETENTION 1h SINCE 1 0", session(), null);
+            }
+        } else if (variant.equals("history")) {
+            db.history("app\u0000main\u0000", true, HlcTimestamp.NONE, 3_600_000L);
         }
         AtomicBoolean stop = new AtomicBoolean();
         LongAdder writes = new LongAdder();
@@ -170,8 +180,8 @@ public final class WriteCostBench {
                             session, null);
                     } else {
                         // um registro e uma chave de índice no mesmo commit
-                        db.commit(Map.of(), Map.of("r-" + n + "-" + i, value, "i-" + n + "-" + (i % 1000), value),
-                            Set.of());
+                        db.commit(Map.of(), Map.of(recordPrefix + "r-" + n + "-" + i, value,
+                            "i-" + n + "-" + (i % 1000), value), Set.of());
                     }
                     writes.increment();
                 }

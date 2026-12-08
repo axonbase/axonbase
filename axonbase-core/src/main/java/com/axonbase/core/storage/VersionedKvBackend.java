@@ -104,6 +104,78 @@ public interface VersionedKvBackend extends KvBackend {
     }
 
     /**
+     * Como {@link #applyReplicated(Map, Set)}, com o carimbo que o líder pôs no lote. O histórico de versões (Time
+     * Travel) usa esse carimbo, igual em todos os nós; sem histórico, ele não muda nada. O carimbo
+     * {@link com.axonbase.core.hlc.HlcTimestamp#NONE} manda não registrar histórico (carga de um snapshot inteiro).
+     */
+    default void applyReplicated(java.util.Map<String, byte[]> puts, java.util.Set<String> deletes,
+                                 com.axonbase.core.hlc.HlcTimestamp stamp) {
+        applyReplicated(puts, deletes);
+    }
+
+    // ---- histórico de versões (Time Travel) ----
+
+    /** O armazenamento sabe gravar e ler o histórico de versões. */
+    default boolean supportsHistory() {
+        return false;
+    }
+
+    /**
+     * Liga ou desliga a gravação do histórico do banco de dados {@code databasePrefix} (o prefixo
+     * {@code ns\0db\0} das chaves). {@code since} é o instante a partir do qual o histórico vale e
+     * {@code retentionMillis}, quanto tempo ele é guardado.
+     */
+    default void history(String databasePrefix, boolean on, com.axonbase.core.hlc.HlcTimestamp since,
+                         long retentionMillis) {
+        throw new UnsupportedOperationException("este armazenamento não guarda histórico de versões");
+    }
+
+    /** Desde quando e por quanto tempo o banco de dados grava histórico; vazio se não grava. */
+    default Optional<HistoryRegistry.Entry> historyEntry(String databasePrefix) {
+        return Optional.empty();
+    }
+
+    /** O último carimbo já inteiramente gravado: nenhum lote em gravação tem carimbo menor que ele. */
+    default com.axonbase.core.hlc.HlcTimestamp historyWatermark() {
+        return com.axonbase.core.hlc.HlcTimestamp.NONE;
+    }
+
+    /** O valor da chave logo depois do último commit de carimbo {@code lastIncluded}; vazio se a chave não existia. */
+    default Optional<byte[]> valueAt(String key, com.axonbase.core.hlc.HlcTimestamp lastIncluded) {
+        throw new UnsupportedOperationException("este armazenamento não guarda histórico de versões");
+    }
+
+    /** Os registros de {@code prefix} como estavam logo depois de {@code lastIncluded}, em ordem de chave. */
+    default void scanAt(String prefix, com.axonbase.core.hlc.HlcTimestamp lastIncluded,
+                        java.util.function.BiPredicate<String, byte[]> visitor) {
+        throw new UnsupportedOperationException("este armazenamento não guarda histórico de versões");
+    }
+
+    /** Apaga o histórico vencido (no máximo {@code limit} entradas) e devolve quantas apagou. */
+    default int collectHistory(long nowMillis, int limit) {
+        return 0;
+    }
+
+    /** O carimbo da entrada de histórico mais antiga, ou {@code null} sem histórico. */
+    default com.axonbase.core.hlc.HlcTimestamp oldestHistory() {
+        return null;
+    }
+
+    /** Apaga todo o histórico e sobe o piso: o estado foi trocado por inteiro (restauração lógica). */
+    default void resetHistory() {
+    }
+
+    /** Quantas entradas de histórico existem (estimativa). */
+    default long historyEntries() {
+        return 0L;
+    }
+
+    /** Quantos bytes o histórico ocupa em disco (estimativa); 0 em memória. */
+    default long historyBytes() {
+        return 0L;
+    }
+
+    /**
      * Retorna o snapshot de uma chave no timestamp dado (time travel).
      * Implementações sem ledger histórico retornam Optional.empty().
      */

@@ -111,6 +111,8 @@ public final class ControlGuard {
                 || p.command() instanceof PartitionCommand.DropTtl x && same(command, x.table()));
             case SAGA -> statement instanceof Statement.CreateSaga s && same(command, s.name())
                 || statement instanceof Statement.DropSaga d && same(command, d.name());
+            case TIME_TRAVEL -> statement instanceof Statement.AlterDatabaseTimeTravel
+                && command.name().equals(com.axonbase.core.engine.TimeTravelRules.CONTROL_NAME);
             case DATABASE, JKS -> false;
         };
     }

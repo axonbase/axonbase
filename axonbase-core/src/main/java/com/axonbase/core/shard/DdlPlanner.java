@@ -48,6 +48,7 @@ final class DdlPlanner {
             || statement instanceof Statement.DefineAccess || statement instanceof Statement.GrantAccess
             || statement instanceof Statement.RevokeAccess || statement instanceof Statement.DefineDatabaseLink
             || statement instanceof Statement.CreateDatabaseLink || statement instanceof Statement.AlterDatabaseLink
+            || statement instanceof Statement.AlterDatabaseTimeTravel
             || statement instanceof Statement.DropDatabaseLink || statement instanceof Statement.CreateSaga
             || statement instanceof Statement.DropSaga || statement instanceof Statement.CreateDataRule
             || statement instanceof Statement.DropDataRule || statement instanceof Statement.DefineAiAudit

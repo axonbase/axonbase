@@ -178,6 +178,7 @@ final class LinkPayload {
             case Statement.RevokeAccess x -> refuse(x);
             case Statement.CreateDatabaseLink x -> refuse(x);
             case Statement.AlterDatabaseLink x -> refuse(x);
+            case Statement.AlterDatabaseTimeTravel x -> refuse(x);
             case Statement.DropSaga x -> refuse(x);
             case Statement.ShowAiAudit x -> refuse(x);
             case Statement.SetReasonAudit x -> refuse(x);

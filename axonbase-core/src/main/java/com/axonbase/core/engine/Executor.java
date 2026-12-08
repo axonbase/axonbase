@@ -248,9 +248,18 @@ public final class Executor {
     private final com.axonbase.core.partition.PartitionContext partitions =
         new com.axonbase.core.partition.PartitionContext();
 
+    /**
+     * O instante (último carimbo incluído) de um SELECT com AT/BEFORE em curso; {@code null} nas demais consultas. Com
+     * ele, toda leitura de registro passa por {@link com.axonbase.core.storage.HistoricalKv}, e nenhum índice é usado.
+     */
+    private com.axonbase.core.hlc.HlcTimestamp historyCut;
+
     private KvBackend rawRecords(Database db) {
         // Ponto único de acesso ao armazenamento: aqui a consulta cancelada (ou que estourou o timeout) para.
         QueryContext.checkCancelled();
+        if (historyCut != null) {
+            return new com.axonbase.core.storage.HistoricalKv(ds.historyBackend(), historyCut);
+        }
         Transaction tx = session.tx();
         if (tx != null && tx.isOpen()) {
             return tx;
@@ -502,7 +511,8 @@ public final class Executor {
             || s instanceof Statement.DropDataRule || s instanceof Statement.DefineAiAudit
             || s instanceof Statement.DropAiAudit || s instanceof DefineDatabaseLink
             || s instanceof DropDatabaseLink || s instanceof Statement.CreateDatabaseLink
-            || s instanceof Statement.AlterDatabaseLink || s instanceof CreateSaga
+            || s instanceof Statement.AlterDatabaseLink || s instanceof Statement.AlterDatabaseTimeTravel
+            || s instanceof CreateSaga
             || s instanceof Statement.DropSaga
             // o corpo do evento roda na sessão de quem dispara a escrita, inclusive a do root
             || s instanceof DefineEvent || s instanceof Statement.CreateEvent
@@ -857,6 +867,7 @@ public final class Executor {
                 new Statement.DefineDatabaseLink(cdl.name(), cdl.url(), cdl.ns(), cdl.db(), cdl.user(), cdl.password()));
             case Statement.AlterDatabaseLink adl -> runDefineDatabaseLink(
                 new Statement.DefineDatabaseLink(adl.name(), adl.url(), adl.ns(), adl.db(), adl.user(), adl.password()));
+            case Statement.AlterDatabaseTimeTravel tt -> runAlterTimeTravel(tt);
             case Statement.DropSaga ds -> runDropSaga(ds);
             case Statement.CreateFunction p -> runProgram(p);
             case Statement.CreateProcedure p -> runProgram(p);
@@ -1043,7 +1054,7 @@ public final class Executor {
             // a notificação não passa pelo filtro nem pela máscara
             throw new com.axonbase.common.AxonError(-32002, Messages.get("data_rule_live_refused"));
         }
-        refuseHistorical(lv.select());
+        refuseHistorical(lv.select(), "LIVE SELECT");
         Database db = db();
         String table = tableName(lv.select().from());
         if (table.isEmpty()) {
@@ -1465,7 +1476,27 @@ public final class Executor {
         info.put("details", AxonValue.object(detail));
         info.put("analyzers", AxonValue.object(analyzers));
         info.put("embeddings", AxonValue.object(embeddings));
+        // só aparece com o recurso ligado: com ele desligado a resposta é a de sempre
+        AxonValue timeTravel = timeTravelInfo(db);
+        if (timeTravel != null) {
+            info.put("time_travel", timeTravel);
+        }
         info.putAll(ds.programs().summary(db));
+        return AxonValue.object(info);
+    }
+
+    /** O estado do Time Travel do banco de dados, ou {@code null} se está desligado. */
+    private AxonValue timeTravelInfo(Database db) {
+        var store = ds.historyBackend();
+        var entry = store == null ? java.util.Optional.<com.axonbase.core.storage.HistoryRegistry.Entry>empty()
+            : store.historyEntry(db.ns() + "\u0000" + db.db() + "\u0000");
+        if (entry.isEmpty()) {
+            return null;
+        }
+        Map<String, AxonValue> info = new LinkedHashMap<>();
+        info.put("enabled", AxonValue.bool(true));
+        info.put("since", AxonValue.str(java.time.Instant.ofEpochMilli(entry.get().since().physical()).toString()));
+        info.put("retention_ms", AxonValue.num(entry.get().retentionMillis()));
         return AxonValue.object(info);
     }
 
@@ -2386,7 +2417,18 @@ public final class Executor {
         // lido e apagado aqui para as subqueries desta consulta rodarem inteiras
         boolean partial = partialRequested;
         partialRequested = false;
-        refuseHistorical(sel);
+        com.axonbase.core.hlc.HlcTimestamp previousCut = historyCut;
+        if (sel.timeTravel() != null) {
+            historyCut = timeTravelCut(sel);
+        }
+        try {
+            return runSelectAt(sel, partial);
+        } finally {
+            historyCut = previousCut;
+        }
+    }
+
+    private AxonValue runSelectAt(Statement.Select sel, boolean partial) {
         checkWindow(sel.start(), "START");
         checkWindow(sel.limit(), "LIMIT");
         if (sel.cond() != null && countsRows(sel.cond())) {
@@ -2400,14 +2442,72 @@ public final class Executor {
         }
     }
 
-    /**
-     * AT e BEFORE pedem o dado de um instante passado, e o armazenamento do servidor não guarda histórico: responder
-     * com o dado atual seria uma resposta errada sem aviso.
-     */
-    private void refuseHistorical(Statement.Select sel) {
+    /** AT e BEFORE onde o instante passado não faz sentido (consulta ao vivo, plano, DATABASE LINK). */
+    private void refuseHistorical(Statement.Select sel, String where) {
         if (sel.timeTravel() != null) {
+            throw errorStmt(Messages.get("stmt_tt_unsupported_here", where));
+        }
+    }
+
+    /**
+     * O instante de um {@code AT} ou {@code BEFORE}: o último carimbo cujos commits a consulta enxerga. AT é inclusivo
+     * (até o fim do milissegundo pedido) e BEFORE, exclusivo. O instante é limitado pelo que já está inteiramente
+     * gravado, e só vale a partir de quando o histórico foi ligado.
+     */
+    private com.axonbase.core.hlc.HlcTimestamp timeTravelCut(Statement.Select sel) {
+        Statement.TimeTravel tt = sel.timeTravel();
+        Database db = db();
+        com.axonbase.core.storage.VersionedKvBackend store = ds.historyBackend();
+        var entry = store == null ? java.util.Optional.<com.axonbase.core.storage.HistoryRegistry.Entry>empty()
+            : store.historyEntry(db.ns() + "\u0000" + db.db() + "\u0000");
+        if (entry.isEmpty()) {
             throw errorStmt(Messages.get("stmt_no_history"));
         }
+        if (tt.selector() != Statement.TimeTravelSelector.TIMESTAMP) {
+            throw errorStmt(Messages.get("stmt_tt_selector", tt.selector().name()));
+        }
+        if (partitionedTable(db, sel.from()) || sel.joins().stream().anyMatch(j -> partitionedTable(db, j.source()))) {
+            throw errorStmt(Messages.get("stmt_tt_partitioned"));
+        }
+        long millis = instantMillis(eval(tt.value()));
+        com.axonbase.core.hlc.HlcTimestamp last = tt.mode() == Statement.TimeTravelMode.AT
+            ? com.axonbase.core.hlc.HlcTimestamp.endOfMillisecond(millis)
+            : new com.axonbase.core.hlc.HlcTimestamp(millis, 0).predecessor();
+        com.axonbase.core.hlc.HlcTimestamp watermark = store.historyWatermark();
+        if (millis > watermark.physical() + 1000L) {
+            throw errorStmt(Messages.get("stmt_tt_future", java.time.Instant.ofEpochMilli(millis)));
+        }
+        if (last.compareTo(entry.get().since()) < 0) {
+            throw errorStmt(Messages.get("stmt_tt_before_since",
+                java.time.Instant.ofEpochMilli(entry.get().since().physical())));
+        }
+        return last.compareTo(watermark) > 0 ? watermark : last;
+    }
+
+    private boolean partitionedTable(Database db, Expr source) {
+        return source instanceof Expr.Ident table && db.catalog().partitioning(table.name()) != null;
+    }
+
+    /** O instante em milissegundos desde a época: um datetime, um número ou um texto ISO (ou um array de um deles). */
+    private long instantMillis(AxonValue value) {
+        AxonValue v = value;
+        if (v.isArray() && v.asArray().size() == 1) {
+            v = v.asArray().get(0);
+        }
+        if (v.isDatetime()) {
+            return v.asInstant().toEpochMilli();
+        }
+        if (v.isNumber()) {
+            return v.asLong();
+        }
+        if (v.isString()) {
+            try {
+                return java.time.Instant.parse(v.asString()).toEpochMilli();
+            } catch (java.time.format.DateTimeParseException e) {
+                throw errorStmt(Messages.get("stmt_time_travel_invalid", v.asString()));
+            }
+        }
+        throw errorStmt(Messages.get("stmt_tt_type"));
     }
 
     /**
@@ -2619,7 +2719,7 @@ public final class Executor {
         // numa junção cada linha é um objeto {tabela: registro}; aqui fica a versão com as colunas mascaradas
         Map<Document, AxonValue> maskedRows = new java.util.IdentityHashMap<>();
         Database db = db();
-        HybridSearch hy = sel.joins().isEmpty() ? hybridSearch(sel) : null;
+        HybridSearch hy = sel.joins().isEmpty() && historyCut == null ? hybridSearch(sel) : null;
         List<Document> docs;
         GroupAggregation streamedAggregation = null;
         if (sel.from() == null) {
@@ -2630,6 +2730,9 @@ public final class Executor {
             docs = joinDocs(db, sel, maskedRows);
         } else if (hy != null) {
             docs = hybridSourceDocs(db, sel, hy);
+        } else if (historyCut != null) {
+            // o passado não tem índice: lê a tabela como ela era
+            docs = fullScanDocs(db, sel);
         } else {
             // Cada nível só calcula o fallback se não puder usar o próprio índice. Antes o fallback
             // (varredura completa) era calculado antes, e todo SELECT lia a tabela inteira.
@@ -2676,7 +2779,7 @@ public final class Executor {
             if (!joined) {
                 applyDataRulesFilter(docs);
             }
-            if (hy == null) {
+            if (hy == null && historyCut == null) {
                 // a busca híbrida já pontuou os documentos
                 applySearchScores(sel, docs);
             }
@@ -4399,6 +4502,7 @@ return score;
     private AxonValue runSelectViaLink(Datastore.DatabaseLinkDef linkDef, Expr.Qualified q,
                                         Statement.Select sel) {
         requireInReach(q.link());
+        refuseHistorical(sel, "DATABASE LINK");
         // Render the SELECT, then replace qualified FROM with unqualified one
         String rendered = com.axonbase.parser.Render.stmt(sel);
         String qualifiedFrom = renderedQualified(q);
@@ -4602,7 +4706,7 @@ return score;
      * filas reais que pasan pola etapa de orixe.
      */
     private AxonValue runExplain(Statement.Explain ex) {
-        refuseHistorical(ex.select());
+        refuseHistorical(ex.select(), "EXPLAIN");
         Database db = db();
         Statement.Select sel = rewriteEmbeddingMatches(ex.select());
         ExplainPlan plan = planExplain(db, sel);
@@ -6441,6 +6545,37 @@ return score;
         ds.defineDatabaseLink(ns, ddl.name(), def);
         ds.applyControl(session, ControlCommand.of(ControlCommand.Kind.DATABASE_LINK, ns, "",
             ddl.name(), com.axonbase.parser.Render.stmt(ddl)));
+        return AxonValue.nul();
+    }
+
+    /**
+     * ALTER DATABASE SET TIME TRAVEL: liga ou desliga o histórico de versões do banco de dados atual. A definição que
+     * vai para o plano de controle leva a retenção resolvida e o instante inicial, para que a reaplicação (reinício,
+     * seguidor) reconstrua exatamente o mesmo estado.
+     */
+    private AxonValue runAlterTimeTravel(Statement.AlterDatabaseTimeTravel st) {
+        Database db = db();
+        com.axonbase.core.storage.VersionedKvBackend store = ds.historyBackend();
+        if (store == null) {
+            throw errorStmt(Messages.get("stmt_tt_unsupported_storage"));
+        }
+        String prefix = db.ns() + "\u0000" + db.db() + "\u0000";
+        if (!st.enabled()) {
+            store.history(prefix, false, com.axonbase.core.hlc.HlcTimestamp.NONE, 0L);
+            control(db, ControlCommand.Kind.TIME_TRAVEL, TimeTravelRules.CONTROL_NAME,
+                com.axonbase.parser.Render.stmt(new Statement.AlterDatabaseTimeTravel(false, null, -1, 0)));
+            return AxonValue.nul();
+        }
+        long retention = st.retention() == null ? TimeTravelRules.defaultRetention() : TimeTravelRules.retentionOf(eval(st.retention()));
+        var existing = store.historyEntry(prefix);
+        com.axonbase.core.hlc.HlcTimestamp since = st.sinceMillis() >= 0
+            ? new com.axonbase.core.hlc.HlcTimestamp(st.sinceMillis(), st.sinceLogical())
+            // ligar de novo um banco já ligado só muda a retenção: o histórico que já existe continua valendo
+            : existing.isPresent() ? existing.get().since() : TimeTravelRules.startOf(store.historyWatermark());
+        store.history(prefix, true, since, retention);
+        control(db, ControlCommand.Kind.TIME_TRAVEL, TimeTravelRules.CONTROL_NAME,
+            com.axonbase.parser.Render.stmt(new Statement.AlterDatabaseTimeTravel(true,
+                new Expr.Literal(AxonValue.str(retention + "ms")), since.physical(), since.logical())));
         return AxonValue.nul();
     }
 

@@ -1947,6 +1947,32 @@ public final class Parser {
     // ALTER TABLE
     // ------------------------------------------------------------------
 
+    /** {@code TIME TRAVEL true|false [RETENTION duração] [SINCE milissegundos [contador]]}, depois de SET. */
+    private Statement parseAlterTimeTravel() {
+        expectWord("time");
+        expectWord("travel");
+        Expr flag = parseExpr();
+        if (!(flag instanceof Expr.Literal literal) || !literal.value().isBool()) {
+            throw error(Messages.get("parser_time_travel_flag"));
+        }
+        Expr retention = null;
+        long sinceMillis = -1;
+        int sinceLogical = 0;
+        while (true) {
+            if (matchWord("retention")) {
+                retention = parseExpr();
+            } else if (matchWord("since")) {
+                sinceMillis = ((Number) expect(TokenType.INT).literal()).longValue();
+                if (peek().is(TokenType.INT)) {
+                    sinceLogical = ((Number) take().literal()).intValue();
+                }
+            } else {
+                break;
+            }
+        }
+        return new Statement.AlterDatabaseTimeTravel(literal.value().asBool(), retention, sinceMillis, sinceLogical);
+    }
+
     private Statement parseAlter() {
         pos++;
         if (matchTarget("partition")) {
@@ -2088,6 +2114,9 @@ public final class Parser {
             return parseCreateUser();
         }
         if (matchKeyword("database")) {
+            if (matchKeyword("set")) {
+                return parseAlterTimeTravel();
+            }
             if (matchKeyword("link")) {
                 String name = expectIdentOrString();
                 expectKeyword("connect");

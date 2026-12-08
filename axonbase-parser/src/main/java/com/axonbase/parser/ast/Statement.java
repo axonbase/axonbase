@@ -459,6 +459,15 @@ public sealed interface Statement {
                              String user, String password) implements Statement {
     }
 
+    /**
+     * ALTER DATABASE SET TIME TRAVEL true|false [RETENTION duração]. Liga ou desliga o histórico de versões do banco
+     * de dados atual. {@code sinceMillis} e {@code sinceLogical} só vêm do plano de controle (reaplicação): o instante
+     * em que o histórico passou a valer, ou -1 quando o usuário não informa.
+     */
+    record AlterDatabaseTimeTravel(boolean enabled, Expr retention, long sinceMillis, int sinceLogical)
+            implements Statement {
+    }
+
     /** DROP SAGA {@code <name>} */
     record DropSaga(String name) implements Statement {
     }

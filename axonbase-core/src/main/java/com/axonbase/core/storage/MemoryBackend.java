@@ -2,10 +2,13 @@ package com.axonbase.core.storage;
 
 import com.axonbase.common.Messages;
 
+import com.axonbase.core.hlc.HlcTimestamp;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * Backend de memoria baseado nun {@link TreeMap}. As chaves ordean
@@ -18,6 +21,40 @@ public final class MemoryBackend implements VersionedKvBackend {
     private final TreeMap<String, Long> versions = new TreeMap<>();
     private long clock;
 
+    /** Imagem anterior de uma chave: o valor, ou a ausência dele. */
+    private record Image(boolean present, byte[] value) {
+    }
+
+    private final HistoryRegistry registry = new HistoryRegistry();
+    /** Histórico de versões: por chave, a imagem anterior a cada escrita, por carimbo. Vazio com o recurso desligado. */
+    private final TreeMap<String, TreeMap<HlcTimestamp, Image>> undo = new TreeMap<>();
+    private HlcTimestamp lastStamp = HlcTimestamp.NONE;
+
+    /** Um carimbo novo, sempre maior que o anterior. */
+    private HlcTimestamp nextStamp() {
+        long physical = Math.max(System.currentTimeMillis(), lastStamp.physical());
+        int logical = physical == lastStamp.physical() ? lastStamp.logical() + 1 : 0;
+        lastStamp = new HlcTimestamp(physical, logical);
+        return lastStamp;
+    }
+
+    private void remember(String key, HlcTimestamp stamp) {
+        if (stamp.isNone() || !registry.records(key)) {
+            return;
+        }
+        byte[] old = data.get(key);
+        undo.computeIfAbsent(key, k -> new TreeMap<>()).put(stamp, new Image(old != null, old == null ? null : old.clone()));
+    }
+
+    private void rememberRange(RangeDelete.Range range, HlcTimestamp stamp) {
+        if (!registry.any()) {
+            return;
+        }
+        for (String key : new ArrayList<>(data.subMap(range.from(), true, range.to(), false).keySet())) {
+            remember(key, stamp);
+        }
+    }
+
     @Override
     public synchronized Optional<byte[]> get(String key) {
         byte[] v = data.get(key);
@@ -26,8 +63,15 @@ public final class MemoryBackend implements VersionedKvBackend {
 
     @Override
     public synchronized void put(String key, byte[] value) {
+        HlcTimestamp stamp = registry.any() ? nextStamp() : null;
         if (RangeDelete.isMarker(key)) {
-            deleteRange(RangeDelete.parse(key, value));
+            RangeDelete.Range range = RangeDelete.parse(key, value);
+            if (stamp != null) {
+                rememberRange(range, stamp);
+            }
+            deleteRange(range);
+        } else if (stamp != null) {
+            remember(key, stamp);
         }
         data.put(key, value.clone());
         versions.put(key, ++clock);
@@ -50,9 +94,13 @@ public final class MemoryBackend implements VersionedKvBackend {
 
     @Override
     public synchronized boolean delete(String key) {
-        if (data.remove(key) == null) {
+        if (!data.containsKey(key)) {
             return false;
         }
+        if (registry.any()) {
+            remember(key, nextStamp());
+        }
+        data.remove(key);
         versions.put(key, ++clock);
         return true;
     }
@@ -141,6 +189,24 @@ public final class MemoryBackend implements VersionedKvBackend {
     public synchronized void commit(java.util.Map<String, Long> expectedVersions,
                                     java.util.Map<String, byte[]> puts, java.util.Set<String> deletes,
                                     java.util.Set<String> readPrefixes) {
+        commit(expectedVersions, puts, deletes, readPrefixes, null);
+    }
+
+    @Override
+    public synchronized void applyReplicated(java.util.Map<String, byte[]> puts, java.util.Set<String> deletes,
+                                             HlcTimestamp stamp) {
+        commit(java.util.Map.of(), puts, deletes, java.util.Set.of(), stamp);
+    }
+
+    /** O carimbo do líder passa a ser o último, para os carimbos locais seguintes continuarem acima dele. */
+    private HlcTimestamp stampFrom(HlcTimestamp given) {
+        lastStamp = HlcTimestamp.max(lastStamp, given);
+        return given;
+    }
+
+    private void commit(java.util.Map<String, Long> expectedVersions,
+                        java.util.Map<String, byte[]> puts, java.util.Set<String> deletes,
+                        java.util.Set<String> readPrefixes, HlcTimestamp historyStamp) {
         for (var expected : expectedVersions.entrySet()) {
             if (versionOf(expected.getKey()) != expected.getValue()) {
                 throw new VersionConflictException(Messages.get("storage_version_conflict", expected.getKey().replace('\u0000', '/')), expected.getKey());
@@ -155,15 +221,130 @@ public final class MemoryBackend implements VersionedKvBackend {
                 throw new VersionConflictException(Messages.get("storage_phantom_read", prefix, key), key);
             }
         }
-        RangeDelete.in(puts).forEach(this::deleteRange);
+        HlcTimestamp at = registry.any() ? (historyStamp != null ? stampFrom(historyStamp) : nextStamp()) : null;
+        for (RangeDelete.Range range : RangeDelete.in(puts)) {
+            if (at != null) {
+                rememberRange(range, at);
+            }
+            deleteRange(range);
+        }
         for (String key : deletes) {
+            if (at != null) {
+                remember(key, at);
+            }
             if (data.remove(key) != null) {
                 versions.put(key, ++clock);
             }
         }
         for (var put : puts.entrySet()) {
+            if (at != null && !RangeDelete.isMarker(put.getKey())) {
+                remember(put.getKey(), at);
+            }
             data.put(put.getKey(), put.getValue().clone());
             versions.put(put.getKey(), ++clock);
         }
+    }
+
+    // ---- histórico de versões (Time Travel) ----
+
+    @Override
+    public boolean supportsHistory() {
+        return true;
+    }
+
+    @Override
+    public synchronized void history(String databasePrefix, boolean on, HlcTimestamp since, long retentionMillis) {
+        if (on) {
+            registry.enable(databasePrefix, since, retentionMillis);
+        } else {
+            registry.disable(databasePrefix);
+        }
+    }
+
+    @Override
+    public Optional<HistoryRegistry.Entry> historyEntry(String databasePrefix) {
+        return Optional.ofNullable(registry.entry(databasePrefix));
+    }
+
+    @Override
+    public synchronized HlcTimestamp historyWatermark() {
+        // um carimbo novo: tudo que for gravado depois fica estritamente acima dele
+        return nextStamp();
+    }
+
+    @Override
+    public synchronized Optional<byte[]> valueAt(String key, HlcTimestamp lastIncluded) {
+        var changes = undo.get(key);
+        if (changes != null) {
+            var after = changes.higherEntry(lastIncluded);
+            if (after != null) {
+                Image image = after.getValue();
+                return image.present() ? Optional.of(image.value().clone()) : Optional.empty();
+            }
+        }
+        return get(key);
+    }
+
+    @Override
+    public void scanAt(String prefix, HlcTimestamp lastIncluded, java.util.function.BiPredicate<String, byte[]> visitor) {
+        List<String> keys = new ArrayList<>();
+        List<byte[]> values = new ArrayList<>();
+        synchronized (this) {
+            TreeSet<String> union = new TreeSet<>(keysWithPrefix(prefix));
+            for (String key : undo.tailMap(prefix).keySet()) {
+                if (!key.startsWith(prefix)) {
+                    break;
+                }
+                union.add(key);
+            }
+            for (String key : union) {
+                Optional<byte[]> value = valueAt(key, lastIncluded);
+                if (value.isPresent()) {
+                    keys.add(key);
+                    values.add(value.get());
+                }
+            }
+        }
+        for (int i = 0; i < keys.size(); i++) {
+            if (!visitor.test(keys.get(i), values.get(i))) {
+                return;
+            }
+        }
+    }
+
+    @Override
+    public synchronized int collectHistory(long nowMillis, int limit) {
+        int removed = 0;
+        for (var perKey : undo.entrySet()) {
+            String database = HistoryRegistry.databaseOf(perKey.getKey());
+            var entry = database == null ? null : registry.entry(database);
+            long cutoff = entry == null ? Long.MAX_VALUE : nowMillis - entry.retentionMillis();
+            var it = perKey.getValue().entrySet().iterator();
+            while (it.hasNext() && removed < limit) {
+                if (it.next().getKey().physical() < cutoff) {
+                    it.remove();
+                    removed++;
+                }
+            }
+        }
+        undo.values().removeIf(TreeMap::isEmpty);
+        return removed;
+    }
+
+    @Override
+    public synchronized long historyEntries() {
+        return undo.values().stream().mapToLong(TreeMap::size).sum();
+    }
+
+    @Override
+    public synchronized HlcTimestamp oldestHistory() {
+        HlcTimestamp oldest = null;
+        for (var perKey : undo.values()) {
+            HlcTimestamp first = perKey.firstKey();
+            if (oldest == null || first.compareTo(oldest) < 0) {
+                oldest = first;
+            }
+        }
+        return oldest;
     }
 }

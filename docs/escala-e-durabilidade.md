@@ -241,3 +241,19 @@ Portão 2, um nó contra três, 2 CPUs por nó, 96 conexões, duas rodadas: o n�
 
 Portão 3: o de 10 GB não foi medido (não havia disco para as cópias). O ensaio com 50 MB entrou em 6,8 s, com maior pausa entre escritas de 75 ms e amostra idêntica.
 
+## Custo de escrita do Time Travel (1.1.0)
+
+Medido em 08/12/2026 numa máquina dedicada do GCP (c2d-standard-8, 8 vCPU, OpenJDK 21, RocksDB), com `scripts/bench-time-travel.sh`: 20 segundos por rodada e 3 rodadas por ponto. `records` é a escrita de registros com o Time Travel desligado, e `history` é a mesma escrita com o banco de dados ligado. `kv` grava direto no armazenamento e `sql` passa pelo executor.
+
+| Modo | Threads | Desligado (ops/s) | Ligado (ops/s) | Queda |
+|---|---|---|---|---|
+| kv | 8 | 188 662 | 143 094 | 24% |
+| kv | 64 | 107 702 | 91 918 | 15% |
+| sql | 8 | 239 264 | 184 115 | 23% |
+| sql | 64 | 103 671 | 96 234 | 7% |
+
+- Ligado, a vazão de escrita cai de 7% a 24% nesta máquina, mais com poucos escritores e menos com muitos, quando o custo do `fsync` domina. É o custo de uma leitura do valor anterior e duas gravações pequenas por registro alterado.
+- O ponto `sql` com 64 threads varia bastante entre rodadas (de 96 mil a 107 mil ops/s sem o recurso), então a queda de 7% é a menos firme.
+- Desligado, o caminho de escrita só consulta um conjunto vazio de bancos de dados com histórico. Este ensaio não repetiu o portão de 64 escritores contra a 1.0.6, então o custo do recurso desligado segue sem medida própria.
+- A medida é de um único nó com disco `pd-balanced`. Não cobre cluster, disco de leitura do passado nem a coleta por retenção.
+

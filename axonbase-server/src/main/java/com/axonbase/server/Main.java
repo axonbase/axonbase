@@ -236,6 +236,10 @@ public final class Main {
         server.maintenance(new com.axonbase.core.partition.PartitionMaintenance(ds,
             com.axonbase.core.partition.PartitionMaintenance.Options.fromEnvironment(System.getenv()),
             System::currentTimeMillis).start());
+        // histórico de versões (Time Travel): coleta o que passou da retenção; cada nó coleta o seu
+        server.historyMaintenance(new com.axonbase.core.engine.HistoryMaintenance(ds,
+            com.axonbase.core.engine.HistoryMaintenance.intervalFromEnvironment(System.getenv()),
+            System::currentTimeMillis).start());
         AxonLog.log("info", "server_started", Messages.get("server_started", BuildInfo.version(), bind, port, path));
         if (cluster != null) {
             System.out.println(Messages.get("server_cluster", config.clusterId(), config.nodeId(),

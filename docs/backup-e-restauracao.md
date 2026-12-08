@@ -109,3 +109,4 @@ A restauração pedida pela API administrativa, com o servidor no ar, continua d
 
 - Backup físico (arquivos do RocksDB) e restore com troca atômica de diretório ficam para a etapa seguinte do plano.
 - Os métodos em `String` usados no cluster (`backupCluster`, `backupIncremental`) continuam no formato v1 e não ganharam manifesto nem checksum.
+- O histórico do Time Travel (a partir da 1.1.0) não está no backup lógico: depois de uma restauração lógica o histórico recomeça vazio, e o nó sobe um piso para que uma consulta `AT` anterior à restauração dê erro em vez de resposta incompleta. O backup físico copia o histórico junto. Veja [time-travel.md](time-travel.md#cluster-backup-e-restauração).
