@@ -248,9 +248,18 @@ public final class Executor {
     private final com.axonbase.core.partition.PartitionContext partitions =
         new com.axonbase.core.partition.PartitionContext();
 
+    /**
+     * O instante (último carimbo incluído) de um SELECT com AT/BEFORE em curso; {@code null} nas demais consultas. Com
+     * ele, toda leitura de registro passa por {@link com.axonbase.core.storage.HistoricalKv}, e nenhum índice é usado.
+     */
+    private com.axonbase.core.hlc.HlcTimestamp historyCut;
+
     private KvBackend rawRecords(Database db) {
         // Ponto único de acesso ao armazenamento: aqui a consulta cancelada (ou que estourou o timeout) para.
         QueryContext.checkCancelled();
+        if (historyCut != null) {
+            return new com.axonbase.core.storage.HistoricalKv(ds.historyBackend(), historyCut);
+        }
         Transaction tx = session.tx();
         if (tx != null && tx.isOpen()) {
             return tx;
@@ -1045,7 +1054,7 @@ public final class Executor {
             // a notificação não passa pelo filtro nem pela máscara
             throw new com.axonbase.common.AxonError(-32002, Messages.get("data_rule_live_refused"));
         }
-        refuseHistorical(lv.select());
+        refuseHistorical(lv.select(), "LIVE SELECT");
         Database db = db();
         String table = tableName(lv.select().from());
         if (table.isEmpty()) {
@@ -2403,7 +2412,18 @@ public final class Executor {
         // lido e apagado aqui para as subqueries desta consulta rodarem inteiras
         boolean partial = partialRequested;
         partialRequested = false;
-        refuseHistorical(sel);
+        com.axonbase.core.hlc.HlcTimestamp previousCut = historyCut;
+        if (sel.timeTravel() != null) {
+            historyCut = timeTravelCut(sel);
+        }
+        try {
+            return runSelectAt(sel, partial);
+        } finally {
+            historyCut = previousCut;
+        }
+    }
+
+    private AxonValue runSelectAt(Statement.Select sel, boolean partial) {
         checkWindow(sel.start(), "START");
         checkWindow(sel.limit(), "LIMIT");
         if (sel.cond() != null && countsRows(sel.cond())) {
@@ -2417,14 +2437,72 @@ public final class Executor {
         }
     }
 
-    /**
-     * AT e BEFORE pedem o dado de um instante passado, e o armazenamento do servidor não guarda histórico: responder
-     * com o dado atual seria uma resposta errada sem aviso.
-     */
-    private void refuseHistorical(Statement.Select sel) {
+    /** AT e BEFORE onde o instante passado não faz sentido (consulta ao vivo, plano, DATABASE LINK). */
+    private void refuseHistorical(Statement.Select sel, String where) {
         if (sel.timeTravel() != null) {
+            throw errorStmt(Messages.get("stmt_tt_unsupported_here", where));
+        }
+    }
+
+    /**
+     * O instante de um {@code AT} ou {@code BEFORE}: o último carimbo cujos commits a consulta enxerga. AT é inclusivo
+     * (até o fim do milissegundo pedido) e BEFORE, exclusivo. O instante é limitado pelo que já está inteiramente
+     * gravado, e só vale a partir de quando o histórico foi ligado.
+     */
+    private com.axonbase.core.hlc.HlcTimestamp timeTravelCut(Statement.Select sel) {
+        Statement.TimeTravel tt = sel.timeTravel();
+        Database db = db();
+        com.axonbase.core.storage.VersionedKvBackend store = ds.historyBackend();
+        var entry = store == null ? java.util.Optional.<com.axonbase.core.storage.HistoryRegistry.Entry>empty()
+            : store.historyEntry(db.ns() + "\u0000" + db.db() + "\u0000");
+        if (entry.isEmpty()) {
             throw errorStmt(Messages.get("stmt_no_history"));
         }
+        if (tt.selector() != Statement.TimeTravelSelector.TIMESTAMP) {
+            throw errorStmt(Messages.get("stmt_tt_selector", tt.selector().name()));
+        }
+        if (partitionedTable(db, sel.from()) || sel.joins().stream().anyMatch(j -> partitionedTable(db, j.source()))) {
+            throw errorStmt(Messages.get("stmt_tt_partitioned"));
+        }
+        long millis = instantMillis(eval(tt.value()));
+        com.axonbase.core.hlc.HlcTimestamp last = tt.mode() == Statement.TimeTravelMode.AT
+            ? com.axonbase.core.hlc.HlcTimestamp.endOfMillisecond(millis)
+            : new com.axonbase.core.hlc.HlcTimestamp(millis, 0).predecessor();
+        com.axonbase.core.hlc.HlcTimestamp watermark = store.historyWatermark();
+        if (millis > watermark.physical() + 1000L) {
+            throw errorStmt(Messages.get("stmt_tt_future", java.time.Instant.ofEpochMilli(millis)));
+        }
+        if (last.compareTo(entry.get().since()) < 0) {
+            throw errorStmt(Messages.get("stmt_tt_before_since",
+                java.time.Instant.ofEpochMilli(entry.get().since().physical())));
+        }
+        return last.compareTo(watermark) > 0 ? watermark : last;
+    }
+
+    private boolean partitionedTable(Database db, Expr source) {
+        return source instanceof Expr.Ident table && db.catalog().partitioning(table.name()) != null;
+    }
+
+    /** O instante em milissegundos desde a época: um datetime, um número ou um texto ISO (ou um array de um deles). */
+    private long instantMillis(AxonValue value) {
+        AxonValue v = value;
+        if (v.isArray() && v.asArray().size() == 1) {
+            v = v.asArray().get(0);
+        }
+        if (v.isDatetime()) {
+            return v.asInstant().toEpochMilli();
+        }
+        if (v.isNumber()) {
+            return v.asLong();
+        }
+        if (v.isString()) {
+            try {
+                return java.time.Instant.parse(v.asString()).toEpochMilli();
+            } catch (java.time.format.DateTimeParseException e) {
+                throw errorStmt(Messages.get("stmt_time_travel_invalid", v.asString()));
+            }
+        }
+        throw errorStmt(Messages.get("stmt_tt_type"));
     }
 
     /**
@@ -2636,7 +2714,7 @@ public final class Executor {
         // numa junção cada linha é um objeto {tabela: registro}; aqui fica a versão com as colunas mascaradas
         Map<Document, AxonValue> maskedRows = new java.util.IdentityHashMap<>();
         Database db = db();
-        HybridSearch hy = sel.joins().isEmpty() ? hybridSearch(sel) : null;
+        HybridSearch hy = sel.joins().isEmpty() && historyCut == null ? hybridSearch(sel) : null;
         List<Document> docs;
         GroupAggregation streamedAggregation = null;
         if (sel.from() == null) {
@@ -2647,6 +2725,9 @@ public final class Executor {
             docs = joinDocs(db, sel, maskedRows);
         } else if (hy != null) {
             docs = hybridSourceDocs(db, sel, hy);
+        } else if (historyCut != null) {
+            // o passado não tem índice: lê a tabela como ela era
+            docs = fullScanDocs(db, sel);
         } else {
             // Cada nível só calcula o fallback se não puder usar o próprio índice. Antes o fallback
             // (varredura completa) era calculado antes, e todo SELECT lia a tabela inteira.
@@ -2693,7 +2774,7 @@ public final class Executor {
             if (!joined) {
                 applyDataRulesFilter(docs);
             }
-            if (hy == null) {
+            if (hy == null && historyCut == null) {
                 // a busca híbrida já pontuou os documentos
                 applySearchScores(sel, docs);
             }
@@ -4416,6 +4497,7 @@ return score;
     private AxonValue runSelectViaLink(Datastore.DatabaseLinkDef linkDef, Expr.Qualified q,
                                         Statement.Select sel) {
         requireInReach(q.link());
+        refuseHistorical(sel, "DATABASE LINK");
         // Render the SELECT, then replace qualified FROM with unqualified one
         String rendered = com.axonbase.parser.Render.stmt(sel);
         String qualifiedFrom = renderedQualified(q);
@@ -4619,7 +4701,7 @@ return score;
      * filas reais que pasan pola etapa de orixe.
      */
     private AxonValue runExplain(Statement.Explain ex) {
-        refuseHistorical(ex.select());
+        refuseHistorical(ex.select(), "EXPLAIN");
         Database db = db();
         Statement.Select sel = rewriteEmbeddingMatches(ex.select());
         ExplainPlan plan = planExplain(db, sel);
