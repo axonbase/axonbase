@@ -30,7 +30,9 @@ public record ControlCommand(Kind kind, String namespace, String database, Strin
         /** Partição por tempo e prazo de validade de uma tabela (o nome é a tabela). Reexecutados logo depois dela. */
         PARTITIONING, TTL,
         /** Definição de SAGA: global (sem namespace nem banco), com o nome da SAGA. */
-        SAGA
+        SAGA,
+        /** Histórico de versões (Time Travel) do banco de dados: ligado ou desligado, retenção e instante inicial. */
+        TIME_TRAVEL
     }
 
     public ControlCommand {

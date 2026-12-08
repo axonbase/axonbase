@@ -665,6 +665,15 @@ public final class Render {
                     .append(" user = \"").append(escape(adl.user())).append('"')
                     .append(" password = \"").append(escape(adl.password())).append('"');
             }
+            case Statement.AlterDatabaseTimeTravel tt -> {
+                sb.append("ALTER DATABASE SET TIME TRAVEL ").append(tt.enabled());
+                if (tt.retention() != null) {
+                    sb.append(" RETENTION ").append(expr(tt.retention()));
+                }
+                if (tt.sinceMillis() >= 0) {
+                    sb.append(" SINCE ").append(tt.sinceMillis()).append(' ').append(tt.sinceLogical());
+                }
+            }
             case Statement.DropSaga ds -> sb.append("DROP SAGA ").append(sagaName(ds.name()));
             case Statement.SetReasonAudit sra -> {
                 sb.append("SET REASON AUDIT CASE '").append(single(sra.hash()))

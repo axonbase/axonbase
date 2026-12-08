@@ -977,6 +977,11 @@ public final class Datastore {
         return programs;
     }
 
+    /** O armazenamento, se ele sabe guardar o histórico de versões (Time Travel); {@code null} se não sabe. */
+    public VersionedKvBackend historyBackend() {
+        return backend instanceof VersionedKvBackend versioned && versioned.supportsHistory() ? versioned : null;
+    }
+
     /** Banco existente ou {@code null} (não cria). */
     public Database findDatabase(String ns, String db) {
         ConcurrentMap<String, Database> dbs = namespaces.get(ns);

@@ -502,7 +502,8 @@ public final class Executor {
             || s instanceof Statement.DropDataRule || s instanceof Statement.DefineAiAudit
             || s instanceof Statement.DropAiAudit || s instanceof DefineDatabaseLink
             || s instanceof DropDatabaseLink || s instanceof Statement.CreateDatabaseLink
-            || s instanceof Statement.AlterDatabaseLink || s instanceof CreateSaga
+            || s instanceof Statement.AlterDatabaseLink || s instanceof Statement.AlterDatabaseTimeTravel
+            || s instanceof CreateSaga
             || s instanceof Statement.DropSaga
             // o corpo do evento roda na sessão de quem dispara a escrita, inclusive a do root
             || s instanceof DefineEvent || s instanceof Statement.CreateEvent
@@ -857,6 +858,7 @@ public final class Executor {
                 new Statement.DefineDatabaseLink(cdl.name(), cdl.url(), cdl.ns(), cdl.db(), cdl.user(), cdl.password()));
             case Statement.AlterDatabaseLink adl -> runDefineDatabaseLink(
                 new Statement.DefineDatabaseLink(adl.name(), adl.url(), adl.ns(), adl.db(), adl.user(), adl.password()));
+            case Statement.AlterDatabaseTimeTravel tt -> runAlterTimeTravel(tt);
             case Statement.DropSaga ds -> runDropSaga(ds);
             case Statement.CreateFunction p -> runProgram(p);
             case Statement.CreateProcedure p -> runProgram(p);
@@ -1465,7 +1467,22 @@ public final class Executor {
         info.put("details", AxonValue.object(detail));
         info.put("analyzers", AxonValue.object(analyzers));
         info.put("embeddings", AxonValue.object(embeddings));
+        info.put("time_travel", timeTravelInfo(db));
         info.putAll(ds.programs().summary(db));
+        return AxonValue.object(info);
+    }
+
+    /** O estado do Time Travel do banco de dados: desligado, ou ligado desde quando e por quanto tempo. */
+    private AxonValue timeTravelInfo(Database db) {
+        Map<String, AxonValue> info = new LinkedHashMap<>();
+        var store = ds.historyBackend();
+        var entry = store == null ? java.util.Optional.<com.axonbase.core.storage.HistoryRegistry.Entry>empty()
+            : store.historyEntry(db.ns() + "\u0000" + db.db() + "\u0000");
+        info.put("enabled", AxonValue.bool(entry.isPresent()));
+        if (entry.isPresent()) {
+            info.put("since", AxonValue.str(java.time.Instant.ofEpochMilli(entry.get().since().physical()).toString()));
+            info.put("retention_ms", AxonValue.num(entry.get().retentionMillis()));
+        }
         return AxonValue.object(info);
     }
 
@@ -6441,6 +6458,37 @@ return score;
         ds.defineDatabaseLink(ns, ddl.name(), def);
         ds.applyControl(session, ControlCommand.of(ControlCommand.Kind.DATABASE_LINK, ns, "",
             ddl.name(), com.axonbase.parser.Render.stmt(ddl)));
+        return AxonValue.nul();
+    }
+
+    /**
+     * ALTER DATABASE SET TIME TRAVEL: liga ou desliga o histórico de versões do banco de dados atual. A definição que
+     * vai para o plano de controle leva a retenção resolvida e o instante inicial, para que a reaplicação (reinício,
+     * seguidor) reconstrua exatamente o mesmo estado.
+     */
+    private AxonValue runAlterTimeTravel(Statement.AlterDatabaseTimeTravel st) {
+        Database db = db();
+        com.axonbase.core.storage.VersionedKvBackend store = ds.historyBackend();
+        if (store == null) {
+            throw errorStmt(Messages.get("stmt_tt_unsupported_storage"));
+        }
+        String prefix = db.ns() + "\u0000" + db.db() + "\u0000";
+        if (!st.enabled()) {
+            store.history(prefix, false, com.axonbase.core.hlc.HlcTimestamp.NONE, 0L);
+            control(db, ControlCommand.Kind.TIME_TRAVEL, TimeTravelRules.CONTROL_NAME,
+                com.axonbase.parser.Render.stmt(new Statement.AlterDatabaseTimeTravel(false, null, -1, 0)));
+            return AxonValue.nul();
+        }
+        long retention = st.retention() == null ? TimeTravelRules.defaultRetention() : TimeTravelRules.retentionOf(eval(st.retention()));
+        var existing = store.historyEntry(prefix);
+        com.axonbase.core.hlc.HlcTimestamp since = st.sinceMillis() >= 0
+            ? new com.axonbase.core.hlc.HlcTimestamp(st.sinceMillis(), st.sinceLogical())
+            // ligar de novo um banco já ligado só muda a retenção: o histórico que já existe continua valendo
+            : existing.isPresent() ? existing.get().since() : TimeTravelRules.startOf(store.historyWatermark());
+        store.history(prefix, true, since, retention);
+        control(db, ControlCommand.Kind.TIME_TRAVEL, TimeTravelRules.CONTROL_NAME,
+            com.axonbase.parser.Render.stmt(new Statement.AlterDatabaseTimeTravel(true,
+                new Expr.Literal(AxonValue.str(retention + "ms")), since.physical(), since.logical())));
         return AxonValue.nul();
     }
 
