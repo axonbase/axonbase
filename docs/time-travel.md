@@ -5,7 +5,7 @@ O Time Travel deixa `SELECT` ler uma tabela como ela estava num instante do pass
 ## Ligar e desligar
 
 ```sql
-USE NS loja DB principal;
+USE loja principal;
 ALTER DATABASE SET TIME TRAVEL true;                  -- guarda 7 dias
 ALTER DATABASE SET TIME TRAVEL true RETENTION 30d;    -- guarda 30 dias
 ALTER DATABASE SET TIME TRAVEL false;                 -- para de guardar; a próxima coleta apaga o histórico

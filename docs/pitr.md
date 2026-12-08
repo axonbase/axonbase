@@ -173,6 +173,7 @@ Depois de uma **queda** do motor ou de uma **restauração** (física ou a um in
 - Um salto grande de relógio não quebra a ordem dos carimbos, mas faz o instante pedido deixar de corresponder à hora real.
 - Em cluster a restauração não se faz com o servidor no ar nem por esta API, que continua só para o nó único. Ela reconstrói um cluster novo a partir do backup de cluster com shards (inclusive com um shard só), descrito em [shards.md](shards.md#backup-do-cluster-e-restauração-a-um-instante), ou a partir do arquivamento de um grupo, descrito em [operacao-e-resiliencia.md](operacao-e-resiliencia.md#recuperação-de-desastre).
 - O `kill -9` não perde dado confirmado da base, mas encerra a linha do tempo: os instantes posteriores à queda pedem um backup novo. O desligamento normal do servidor não encerra.
+- A restauração reaplica o journal sem as imagens anteriores do Time Travel (a partir da 1.1.0). O piso do nó sobe até o instante restaurado: uma consulta `AT` anterior a ele dá erro. Veja [time-travel.md](time-travel.md#cluster-backup-e-restauração).
 
 ## Medidas
 
