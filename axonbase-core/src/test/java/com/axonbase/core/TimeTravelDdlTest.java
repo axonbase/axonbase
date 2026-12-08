@@ -28,8 +28,10 @@ class TimeTravelDdlTest {
         return s;
     }
 
+    /** O campo time_travel de INFO FOR DATABASE: só existe com o recurso ligado, e some com ele desligado. */
     private static AxonValue timeTravel(Datastore ds) {
-        return ds.execute("INFO FOR DATABASE", session(), null).asObject().get("time_travel");
+        AxonValue field = ds.execute("INFO FOR DATABASE", session(), null).asObject().get("time_travel");
+        return field != null ? field : AxonValue.object(java.util.Map.of("enabled", AxonValue.bool(false)));
     }
 
     @Test

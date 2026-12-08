@@ -121,6 +121,18 @@ class TimeTravelQueryTest extends Defect105 {
     }
 
     @Test
+    @DisplayName("depois de apagar a tabela inteira, o passado continua legível")
+    void tabelaApagada() {
+        run("CREATE pessoa:ana SET nome = 'Ana'");
+        run("CREATE pessoa:bia SET nome = 'Bia'");
+        String antes = mark();
+        run("DROP TABLE pessoa");
+
+        assertEquals("[]", json("SELECT * FROM pessoa"));
+        assertEquals(2, run("SELECT * FROM pessoa AT (TIMESTAMP => '" + antes + "')").asArray().size());
+    }
+
+    @Test
     @DisplayName("desligado de novo, a consulta volta a ensinar como ligar")
     void desligado() {
         run("ALTER DATABASE SET TIME TRAVEL false");

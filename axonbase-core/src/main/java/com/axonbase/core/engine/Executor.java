@@ -1476,22 +1476,27 @@ public final class Executor {
         info.put("details", AxonValue.object(detail));
         info.put("analyzers", AxonValue.object(analyzers));
         info.put("embeddings", AxonValue.object(embeddings));
-        info.put("time_travel", timeTravelInfo(db));
+        // só aparece com o recurso ligado: com ele desligado a resposta é a de sempre
+        AxonValue timeTravel = timeTravelInfo(db);
+        if (timeTravel != null) {
+            info.put("time_travel", timeTravel);
+        }
         info.putAll(ds.programs().summary(db));
         return AxonValue.object(info);
     }
 
-    /** O estado do Time Travel do banco de dados: desligado, ou ligado desde quando e por quanto tempo. */
+    /** O estado do Time Travel do banco de dados, ou {@code null} se está desligado. */
     private AxonValue timeTravelInfo(Database db) {
-        Map<String, AxonValue> info = new LinkedHashMap<>();
         var store = ds.historyBackend();
         var entry = store == null ? java.util.Optional.<com.axonbase.core.storage.HistoryRegistry.Entry>empty()
             : store.historyEntry(db.ns() + "\u0000" + db.db() + "\u0000");
-        info.put("enabled", AxonValue.bool(entry.isPresent()));
-        if (entry.isPresent()) {
-            info.put("since", AxonValue.str(java.time.Instant.ofEpochMilli(entry.get().since().physical()).toString()));
-            info.put("retention_ms", AxonValue.num(entry.get().retentionMillis()));
+        if (entry.isEmpty()) {
+            return null;
         }
+        Map<String, AxonValue> info = new LinkedHashMap<>();
+        info.put("enabled", AxonValue.bool(true));
+        info.put("since", AxonValue.str(java.time.Instant.ofEpochMilli(entry.get().since().physical()).toString()));
+        info.put("retention_ms", AxonValue.num(entry.get().retentionMillis()));
         return AxonValue.object(info);
     }
 

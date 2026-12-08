@@ -277,6 +277,49 @@ class HistoryStorageTest {
         }
     }
 
+    @org.junit.jupiter.api.Test
+    @DisplayName("com escritores ativos, o mesmo instante dá sempre a mesma resposta")
+    void leituraEstavelComEscritoresAtivos() throws Exception {
+        VersionedKvBackend kv = open("rocksdb");
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        List<Thread> writers = new ArrayList<>();
+        try {
+            kv.history(DB, true, HlcTimestamp.NONE, 3_600_000L);
+            for (int i = 0; i < 8; i++) {
+                kv.put(TABLE + "k" + i, b("inicio" + i));
+            }
+            for (int w = 0; w < 3; w++) {
+                int worker = w;
+                Thread thread = new Thread(() -> {
+                    Random random = new Random(worker);
+                    long n = 0;
+                    while (!stop.get()) {
+                        String key = TABLE + "k" + random.nextInt(8);
+                        if (random.nextInt(5) == 0) {
+                            kv.delete(key);
+                        } else {
+                            kv.put(key, b("w" + worker + "-" + n++));
+                        }
+                    }
+                });
+                writers.add(thread);
+                thread.start();
+            }
+            Thread.sleep(150);
+            HlcTimestamp mark = kv.historyWatermark();
+            Map<String, String> first = scan(kv, TABLE, mark);
+            for (int i = 0; i < 300; i++) {
+                assertEquals(first, scan(kv, TABLE, mark), "leitura " + i);
+            }
+        } finally {
+            stop.set(true);
+            for (Thread t : writers) {
+                t.join();
+            }
+            kv.close();
+        }
+    }
+
     private static Map<String, String> scan(VersionedKvBackend kv, String prefix, HlcTimestamp at) {
         Map<String, String> result = new TreeMap<>();
         kv.scanAt(prefix, at, (key, value) -> {
