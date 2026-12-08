@@ -332,6 +332,11 @@ public final class MemoryBackend implements VersionedKvBackend {
     }
 
     @Override
+    public synchronized long historyEntries() {
+        return undo.values().stream().mapToLong(TreeMap::size).sum();
+    }
+
+    @Override
     public synchronized HlcTimestamp oldestHistory() {
         HlcTimestamp oldest = null;
         for (var perKey : undo.values()) {

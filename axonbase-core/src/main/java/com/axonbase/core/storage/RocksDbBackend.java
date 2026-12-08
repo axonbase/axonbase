@@ -756,6 +756,31 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
         }
     }
 
+    @Override
+    public long historyEntries() {
+        gate.enter();
+        try {
+            return db.getLongProperty(historyHandle, "rocksdb.estimate-num-keys");
+        } catch (RocksDBException e) {
+            return 0L;
+        } finally {
+            gate.exit();
+        }
+    }
+
+    @Override
+    public long historyBytes() {
+        gate.enter();
+        try {
+            return db.getLongProperty(historyHandle, "rocksdb.total-sst-files-size")
+                + db.getLongProperty(historyHandle, "rocksdb.cur-size-all-mem-tables");
+        } catch (RocksDBException e) {
+            return 0L;
+        } finally {
+            gate.exit();
+        }
+    }
+
     /** O carimbo da entrada de histórico mais antiga, ou {@code null} sem histórico. */
     @Override
     public HlcTimestamp oldestHistory() {

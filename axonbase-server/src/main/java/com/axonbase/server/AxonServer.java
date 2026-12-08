@@ -830,6 +830,13 @@ public final class AxonServer {
         this.maintenance = background;
     }
 
+    private volatile com.axonbase.core.engine.HistoryMaintenance historyMaintenance;
+
+    /** A coleta do histórico de versões, para o desligamento pará-la e as métricas lerem os contadores. */
+    public void historyMaintenance(com.axonbase.core.engine.HistoryMaintenance background) {
+        this.historyMaintenance = background;
+    }
+
     public void stop() throws Exception {
         if (jetty == null) {
             return;
@@ -845,6 +852,10 @@ public final class AxonServer {
         ticker.shutdownNow();
         jetty.stop();
         jetty = null;
+        var history = historyMaintenance;
+        if (history != null) {
+            history.close();
+        }
         var background = maintenance;
         if (background != null) {
             background.close(); // antes de o armazenamento fechar
@@ -1043,6 +1054,7 @@ public final class AxonServer {
               .append("axe_backup_runs_total{result=\"success\"} ").append(bk == null ? 0 : bk.runsOk()).append("\n")
               .append("axe_backup_runs_total{result=\"failure\"} ").append(bk == null ? 0 : bk.runsFailed()).append("\n");
             PitrMetrics.append(sb, pitr, ds);
+            HistoryMetrics.append(sb, ds, historyMaintenance);
             QosMetrics.append(sb, workload);
             if (metricsPerDatabase) {
                 sb.append("# TYPE axe_db_keys gauge\n");

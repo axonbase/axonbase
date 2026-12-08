@@ -161,6 +161,16 @@ public interface VersionedKvBackend extends KvBackend {
         return null;
     }
 
+    /** Quantas entradas de histórico existem (estimativa). */
+    default long historyEntries() {
+        return 0L;
+    }
+
+    /** Quantos bytes o histórico ocupa em disco (estimativa); 0 em memória. */
+    default long historyBytes() {
+        return 0L;
+    }
+
     /**
      * Retorna o snapshot de uma chave no timestamp dado (time travel).
      * Implementações sem ledger histórico retornam Optional.empty().
