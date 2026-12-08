@@ -76,7 +76,11 @@ public final class RaftApplier {
         puts.put(APPLIED_KEY, marker(index, term));
         Set<String> deletes = deletesOf(backend, batch);
         deletes.remove(APPLIED_KEY);
-        backend.applyReplicated(puts, deletes);
+        // o carimbo do líder (igual em todos os nós) dá ao histórico de versões o mesmo instante em cada um; um
+        // snapshot inteiro troca o estado, não é uma escrita, e não entra no histórico
+        com.axonbase.core.hlc.HlcTimestamp stamp = batch.fullSnapshot() ? com.axonbase.core.hlc.HlcTimestamp.NONE
+            : batch.stamp() == null || batch.stamp().isNone() ? null : batch.stamp();
+        backend.applyReplicated(puts, deletes, stamp);
         return new AppliedBatchListener.AppliedBatch(batch, previous);
     }
 

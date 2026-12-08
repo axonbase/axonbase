@@ -116,6 +116,10 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
     private volatile RocksDB db;
     private volatile ColumnFamilyHandle dataHandle;
     private volatile ColumnFamilyHandle versionsHandle;
+    private volatile ColumnFamilyHandle historyHandle;
+    private volatile ColumnFamilyHandle historyTimeHandle;
+    /** Histórico de versões (Time Travel): vazio e sem custo enquanto nenhum banco de dados o liga. */
+    private final RocksHistory history = new RocksHistory();
     /** Diretório da base ativa; a troca por restore físico renomeia este diretório. */
     private final Path directory;
     /** Segura as operações novas e espera as em curso durante {@link #replaceWith}. */
@@ -284,6 +288,11 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
             this.db = RocksDB.open(this.dbOptions, pathStr, cfDescs, handles);
             this.dataHandle = findHandle(handles, cfNames, DATA_CF);
             this.versionsHandle = findHandle(handles, cfNames, VERSIONS_CF);
+            // bases criadas antes do Time Travel não têm as famílias do histórico
+            this.historyHandle = cfNames.stream().anyMatch(n -> RocksHistory.HISTORY_CF.equals(new String(n, StandardCharsets.UTF_8)))
+                ? findHandle(handles, cfNames, RocksHistory.HISTORY_CF) : createFamily(RocksHistory.HISTORY_CF);
+            this.historyTimeHandle = cfNames.stream().anyMatch(n -> RocksHistory.TIME_CF.equals(new String(n, StandardCharsets.UTF_8)))
+                ? findHandle(handles, cfNames, RocksHistory.TIME_CF) : createFamily(RocksHistory.TIME_CF);
         } else {
             List<ColumnFamilyDescriptor> bootstrap = List.of(
                 new ColumnFamilyDescriptor(RocksDB.DEFAULT_COLUMN_FAMILY, cfOptions));
@@ -294,8 +303,15 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
                 new ColumnFamilyDescriptor(DATA_CF.getBytes(StandardCharsets.UTF_8), cfOptions));
             this.versionsHandle = db.createColumnFamily(
                 new ColumnFamilyDescriptor(VERSIONS_CF.getBytes(StandardCharsets.UTF_8), cfOptions));
+            this.historyHandle = createFamily(RocksHistory.HISTORY_CF);
+            this.historyTimeHandle = createFamily(RocksHistory.TIME_CF);
             def.close();
         }
+        history.bind(db, dataHandle, historyHandle, historyTimeHandle);
+    }
+
+    private ColumnFamilyHandle createFamily(String name) throws RocksDBException {
+        return db.createColumnFamily(new ColumnFamilyDescriptor(name.getBytes(StandardCharsets.UTF_8), cfOptions));
     }
 
     private void startSyncThread() {
@@ -575,6 +591,7 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
             }
             ticket = sequencer.begin(1);
             try (WriteBatch batch = new WriteBatch()) {
+                history.undo(batch, raw, ticket.stamp);
                 batch.delete(dataHandle, raw);
                 batch.put(versionsHandle, raw, longToBytes(ticket.firstVersion));
                 write(batch, ticket, stripeIndex(raw), writeOptions);
@@ -596,6 +613,7 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
     private CommitSequencer.Ticket writeOne(String key, byte[] raw, byte[] value) {
         CommitSequencer.Ticket ticket = sequencer.begin(1);
         try (WriteBatch batch = new WriteBatch()) {
+            history.undo(batch, raw, ticket.stamp);
             batch.put(dataHandle, raw, value);
             batch.put(versionsHandle, raw, longToBytes(ticket.firstVersion));
             write(batch, ticket, stripeIndex(raw), writeOptions);
@@ -615,7 +633,7 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
                        Set<String> readPrefixes) {
         gate.enter();
         try {
-            commitGated(Set.of(), expectedVersions, puts, deletes, readPrefixes, writeOptions);
+            commitGated(Set.of(), expectedVersions, puts, deletes, readPrefixes, writeOptions, null);
         } finally {
             gate.exit();
         }
@@ -632,7 +650,7 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
                         Set<String> deletes) {
         gate.enter();
         try {
-            commitGated(absentKeys, expectedVersions, puts, deletes, Set.of(), writeOptions);
+            commitGated(absentKeys, expectedVersions, puts, deletes, Set.of(), writeOptions, null);
         } finally {
             gate.exit();
         }
@@ -650,9 +668,18 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
 
     @Override
     public void applyReplicated(Map<String, byte[]> puts, Set<String> deletes) {
+        applyReplicated(puts, deletes, null);
+    }
+
+    /**
+     * Como acima, com o carimbo que o líder pôs no lote. O histórico de versões usa esse carimbo (igual em todos os
+     * nós), e não o do relógio local, para que a consulta a um instante dê a mesma resposta em qualquer nó.
+     */
+    @Override
+    public void applyReplicated(Map<String, byte[]> puts, Set<String> deletes, HlcTimestamp stamp) {
         gate.enter();
         try {
-            commitGated(Set.of(), Map.of(), puts, deletes, Set.of(), unsyncedOptions);
+            commitGated(Set.of(), Map.of(), puts, deletes, Set.of(), unsyncedOptions, stamp);
         } finally {
             gate.exit();
         }
@@ -663,12 +690,90 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
         syncWal();
     }
 
+    // ---- histórico de versões (Time Travel) ----
+
+    @Override
+    public boolean supportsHistory() {
+        return true;
+    }
+
+    @Override
+    public void history(String databasePrefix, boolean on, HlcTimestamp since, long retentionMillis) {
+        if (on) {
+            history.registry().enable(databasePrefix, since, retentionMillis);
+        } else {
+            history.registry().disable(databasePrefix);
+        }
+    }
+
+    @Override
+    public Optional<HistoryRegistry.Entry> historyEntry(String databasePrefix) {
+        return Optional.ofNullable(history.registry().entry(databasePrefix));
+    }
+
+    @Override
+    public HlcTimestamp historyWatermark() {
+        return sequencer.watermark().stamp();
+    }
+
+    @Override
+    public Optional<byte[]> valueAt(String key, HlcTimestamp lastIncluded) {
+        gate.enter();
+        try {
+            return history.valueAt(utf8(key), lastIncluded);
+        } finally {
+            gate.exit();
+        }
+    }
+
+    @Override
+    public void scanAt(String prefix, HlcTimestamp lastIncluded, java.util.function.BiPredicate<String, byte[]> visitor) {
+        gate.enter();
+        try {
+            history.scanAt(prefix, lastIncluded, visitor);
+        } finally {
+            gate.exit();
+        }
+    }
+
+    /** Apaga o histórico vencido (no máximo {@code limit} entradas) e devolve quantas apagou. */
+    @Override
+    public int collectHistory(long nowMillis, int limit) {
+        gate.enter();
+        try {
+            var entries = history.registry().snapshot();
+            long minRetention = entries.values().stream().mapToLong(HistoryRegistry.Entry::retentionMillis)
+                .min().orElse(0L);
+            long scanUntil = entries.isEmpty() ? nowMillis : nowMillis - minRetention;
+            return history.collect(prefix -> {
+                var entry = entries.get(prefix);
+                return entry == null ? null : nowMillis - entry.retentionMillis();
+            }, scanUntil, limit);
+        } catch (RocksDBException e) {
+            throw new RuntimeException(e);
+        } finally {
+            gate.exit();
+        }
+    }
+
+    /** O carimbo da entrada de histórico mais antiga, ou {@code null} sem histórico. */
+    @Override
+    public HlcTimestamp oldestHistory() {
+        gate.enter();
+        try {
+            return history.oldest();
+        } finally {
+            gate.exit();
+        }
+    }
+
     private void commitGated(Set<String> absentKeys,
                              Map<String, Long> expectedVersions,
                              Map<String, byte[]> puts,
                              Set<String> deletes,
                              Set<String> readPrefixes,
-                             WriteOptions options) {
+                             WriteOptions options,
+                             HlcTimestamp historyStamp) {
         List<RangeDelete.Range> ranges = RangeDelete.in(puts);
         // uma remoção por faixa não comuta com escritas dentro dela: roda sozinha, e o carimbo ordena de verdade
         boolean exclusive = !readPrefixes.isEmpty() || !ranges.isEmpty();
@@ -704,14 +809,20 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
             ticket = sequencer.begin(n);
             try (WriteBatch batch = new WriteBatch()) {
                 long version = ticket.firstVersion;
+                HlcTimestamp at = historyStamp != null ? historyStamp : ticket.stamp;
+                for (RangeDelete.Range range : ranges) {
+                    history.undoRange(batch, range, at);
+                }
                 deleteRanges(batch, ranges);
                 for (String key : deletes) {
                     byte[] raw = utf8(key);
+                    history.undo(batch, raw, at);
                     batch.delete(dataHandle, raw);
                     batch.put(versionsHandle, raw, longToBytes(version++));
                 }
                 for (var entry : puts.entrySet()) {
                     byte[] raw = utf8(entry.getKey());
+                    history.undo(batch, raw, at);
                     batch.put(dataHandle, raw, entry.getValue());
                     batch.put(versionsHandle, raw, longToBytes(version++));
                 }
@@ -887,14 +998,19 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
                 CommitSequencer.Ticket ticket = sequencer.beginReplay(Math.max(1, n), batch.stamp(), index);
                 try (WriteBatch writes = new WriteBatch()) {
                     long version = ticket.firstVersion;
+                    for (RangeDelete.Range range : RangeDelete.in(batch.puts())) {
+                        history.undoRange(writes, range, ticket.stamp);
+                    }
                     deleteRanges(writes, RangeDelete.in(batch.puts()));
                     for (String key : batch.deletes()) {
                         byte[] raw = utf8(key);
+                        history.undo(writes, raw, ticket.stamp);
                         writes.delete(dataHandle, raw);
                         writes.put(versionsHandle, raw, longToBytes(version++));
                     }
                     for (var entry : batch.puts().entrySet()) {
                         byte[] raw = utf8(entry.getKey());
+                        history.undo(writes, raw, ticket.stamp);
                         writes.put(dataHandle, raw, entry.getValue());
                         writes.put(versionsHandle, raw, longToBytes(version++));
                     }
@@ -1259,6 +1375,8 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
         }
         dataHandle.close();
         versionsHandle.close();
+        historyHandle.close();
+        historyTimeHandle.close();
         db.close();
         Path replaced;
         try {
@@ -1451,6 +1569,8 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
             ceiling.close(() -> {
                 if (dataHandle != null) dataHandle.close();
                 if (versionsHandle != null) versionsHandle.close();
+                if (historyHandle != null) historyHandle.close();
+                if (historyTimeHandle != null) historyTimeHandle.close();
                 if (db != null) db.close();
             });
             ceilingOptions.close();
