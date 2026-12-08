@@ -680,6 +680,10 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
         gate.enter();
         try {
             commitGated(Set.of(), Map.of(), puts, deletes, Set.of(), unsyncedOptions, stamp);
+            if (stamp != null && stamp.isNone()) {
+                // um snapshot inteiro trocou o estado: o que este nó guardou antes dele não descreve mais o passado
+                history.raiseFloor(sequencer.watermark().stamp());
+            }
         } finally {
             gate.exit();
         }
@@ -749,6 +753,18 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
                 var entry = entries.get(prefix);
                 return entry == null ? null : nowMillis - entry.retentionMillis();
             }, scanUntil, limit);
+        } catch (RocksDBException e) {
+            throw new RuntimeException(e);
+        } finally {
+            gate.exit();
+        }
+    }
+
+    @Override
+    public void resetHistory() {
+        gate.enter();
+        try {
+            history.reset(sequencer.watermark().stamp());
         } catch (RocksDBException e) {
             throw new RuntimeException(e);
         } finally {
@@ -1041,6 +1057,11 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
                     }
                     writeReplayed(writes, new CommitWatermark(batch.stamp(), index));
                     hlc.observe(batch.stamp());
+                    if (batch.stamp().physical() + 500L >= history.registry().floor().physical()) {
+                        // um journal reaplicado não traz as imagens anteriores: o piso acompanha a reaplicação,
+                        // um pouco à frente, para gravar de tempos em tempos e não a cada lote
+                        history.raiseFloor(new HlcTimestamp(batch.stamp().physical() + 1500L, 0));
+                    }
                 } catch (RocksDBException e) {
                     throw new RuntimeException(e);
                 } finally {

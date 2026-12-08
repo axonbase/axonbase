@@ -161,6 +161,10 @@ public interface VersionedKvBackend extends KvBackend {
         return null;
     }
 
+    /** Apaga todo o histórico e sobe o piso: o estado foi trocado por inteiro (restauração lógica). */
+    default void resetHistory() {
+    }
+
     /** Quantas entradas de histórico existem (estimativa). */
     default long historyEntries() {
         return 0L;

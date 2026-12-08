@@ -1803,6 +1803,11 @@ public final class Datastore {
             throw AxonError.internal(Messages.get("stmt_cluster_backup_invalid"));
         }
         clearAll();
+        // o estado foi trocado por inteiro: o histórico de versões de antes não descreve mais o passado
+        VersionedKvBackend history = historyBackend();
+        if (history != null) {
+            history.resetHistory();
+        }
         backend.put(RESTORE_PENDING_KEY, new byte[] {1});
         backend.flush();
         java.util.Base64.Decoder b64 = java.util.Base64.getDecoder();

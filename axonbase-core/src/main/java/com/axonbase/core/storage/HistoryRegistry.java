@@ -21,6 +21,24 @@ public final class HistoryRegistry {
     }
 
     private final ConcurrentHashMap<String, Entry> enabled = new ConcurrentHashMap<>();
+    /**
+     * O instante antes do qual ESTE nó não tem histórico completo: depois de instalar um snapshot do líder, de uma
+     * restauração ou de reaplicar um journal, as imagens anteriores desse trecho não foram gravadas. Só sobe.
+     */
+    private volatile HlcTimestamp floor = HlcTimestamp.NONE;
+
+    public HlcTimestamp floor() {
+        return floor;
+    }
+
+    /** Sobe o piso do nó; devolve {@code true} se subiu. */
+    public synchronized boolean raiseFloor(HlcTimestamp stamp) {
+        if (stamp.compareTo(floor) <= 0) {
+            return false;
+        }
+        floor = stamp;
+        return true;
+    }
 
     public boolean any() {
         return !enabled.isEmpty();
@@ -34,8 +52,13 @@ public final class HistoryRegistry {
         enabled.remove(databasePrefix);
     }
 
+    /** A definição do banco de dados, com o início já subido até o piso deste nó. */
     public Entry entry(String databasePrefix) {
-        return enabled.get(databasePrefix);
+        Entry entry = enabled.get(databasePrefix);
+        if (entry == null || entry.since().compareTo(floor) >= 0) {
+            return entry;
+        }
+        return new Entry(floor, entry.retentionMillis());
     }
 
     public Map<String, Entry> snapshot() {

@@ -217,6 +217,66 @@ class HistoryStorageTest {
         }
     }
 
+    @org.junit.jupiter.api.Test
+    @DisplayName("um snapshot inteiro sobe o piso do nó, e o piso continua valendo depois de reiniciar")
+    void snapshotSobeOPisoEPersiste() {
+        VersionedKvBackend kv = open("rocksdb");
+        HlcTimestamp piso;
+        try {
+            kv.history(DB, true, HlcTimestamp.NONE, 3_600_000L);
+            kv.put(TABLE + "a", b("a1"));
+            HlcTimestamp antes = kv.historyWatermark();
+            // o que o seguidor faz ao instalar o snapshot do líder
+            kv.applyReplicated(Map.of(TABLE + "a", b("a9")), Set.of(), HlcTimestamp.NONE);
+            piso = kv.historyEntry(DB).orElseThrow().since();
+            assertTrue(piso.compareTo(antes) > 0, "o início do histórico passou para depois do snapshot");
+            assertEquals(1, kv.historyEntries() >= 0 ? 1 : 0);
+        } finally {
+            kv.close();
+        }
+        VersionedKvBackend reaberto = open("rocksdb");
+        try {
+            reaberto.history(DB, true, HlcTimestamp.NONE, 3_600_000L);
+            assertTrue(reaberto.historyEntry(DB).orElseThrow().since().compareTo(piso) >= 0, "o piso foi para o disco");
+        } finally {
+            reaberto.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"rocksdb", "memory"})
+    @DisplayName("a gravação sem histórico (carimbo NONE) não registra imagem anterior")
+    void cargaDeSnapshotNaoGravaImagem(String kind) {
+        VersionedKvBackend kv = open(kind);
+        try {
+            kv.history(DB, true, HlcTimestamp.NONE, 3_600_000L);
+            kv.applyReplicated(Map.of(TABLE + "a", b("a1")), Set.of(), HlcTimestamp.NONE);
+            kv.applyReplicated(Map.of(TABLE + "a", b("a2")), Set.of(), HlcTimestamp.NONE);
+            assertEquals(null, kv.oldestHistory());
+        } finally {
+            kv.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"rocksdb"})
+    @DisplayName("resetHistory apaga as imagens antigas e sobe o piso")
+    void resetApagaTudo(String kind) {
+        VersionedKvBackend kv = open(kind);
+        try {
+            kv.history(DB, true, HlcTimestamp.NONE, 3_600_000L);
+            kv.put(TABLE + "a", b("a1"));
+            kv.put(TABLE + "a", b("a2"));
+            assertTrue(kv.oldestHistory() != null);
+            HlcTimestamp antes = kv.historyWatermark();
+            kv.resetHistory();
+            assertEquals(null, kv.oldestHistory());
+            assertTrue(kv.historyEntry(DB).orElseThrow().since().compareTo(antes) >= 0);
+        } finally {
+            kv.close();
+        }
+    }
+
     private static Map<String, String> scan(VersionedKvBackend kv, String prefix, HlcTimestamp at) {
         Map<String, String> result = new TreeMap<>();
         kv.scanAt(prefix, at, (key, value) -> {

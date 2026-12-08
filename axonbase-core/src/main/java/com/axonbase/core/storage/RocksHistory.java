@@ -36,6 +36,7 @@ final class RocksHistory {
     /** Separador NUL e carimbo (8 de milissegundos e 4 do contador lógico) depois da chave física. */
     private static final int SUFFIX = 13;
     private static final byte[] NO_VALUE = new byte[0];
+    private static final byte[] FLOOR_KEY = "!history-floor".getBytes(StandardCharsets.UTF_8);
 
     private final HistoryRegistry registry = new HistoryRegistry();
     private volatile RocksDB db;
@@ -54,6 +55,40 @@ final class RocksHistory {
         this.data = dataHandle;
         this.history = historyHandle;
         this.time = timeHandle;
+        try {
+            byte[] stored = database.get(FLOOR_KEY);
+            if (stored != null && stored.length >= 12) {
+                registry.raiseFloor(new HlcTimestamp(ByteBuffer.wrap(stored, 0, 8).getLong(),
+                    ByteBuffer.wrap(stored, 8, 4).getInt()));
+            }
+        } catch (RocksDBException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /** O piso do nó vai para o disco: depois de um reinício ele continua valendo. */
+    void raiseFloor(HlcTimestamp stamp) {
+        if (!registry.raiseFloor(stamp)) {
+            return;
+        }
+        try {
+            db.put(FLOOR_KEY, ByteBuffer.allocate(12).putLong(stamp.physical()).putInt(stamp.logical()).array());
+        } catch (RocksDBException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Apaga todo o histórico e sobe o piso: o estado foi trocado por inteiro (restauração lógica) e as imagens
+     * antigas não correspondem mais a ele.
+     */
+    void reset(HlcTimestamp floorAfter) throws RocksDBException {
+        byte[] from = new byte[] {0};
+        byte[] to = new byte[64];
+        Arrays.fill(to, (byte) 0xFF);
+        db.deleteRange(history, from, to);
+        db.deleteRange(time, from, to);
+        raiseFloor(floorAfter);
     }
 
     // ---- gravação ----
