@@ -838,4 +838,19 @@ class EngineTest {
         ds.execute("CREATE TABLE article (id VARCHAR(64) PRIMARY KEY, body STRING) WITH (SCHEMA = 'FLEXIBLE')", s, null);
         ds.execute("CREATE INDEX ft ON TABLE article COLUMNS body SEARCH ANALYZER simple", s, null);
     }
+
+    @Test
+    @DisplayName("SELECT só com constantes funciona sem FROM, como nos testes de conexão de ferramentas")
+    void selectSemFromComConstantes() {
+        Datastore ds = ns();
+        Session s = session();
+        for (String teste : new String[] {"SELECT 1", "SELECT 'keep alive'", "SELECT 1 AS um", "SELECT 1 + 1 AS soma"}) {
+            AxonValue rows = ds.execute(teste, s, null);
+            assertTrue(rows.isArray(), teste);
+            assertEquals(1, rows.asArray().size(), teste);
+        }
+        AxonValue um = ds.execute("SELECT 1 AS um", s, null).asArray().get(0);
+        assertEquals(1.0, um.asObject().get("um").asDouble());
+        assertThrows(AxonError.class, () -> ds.execute("SELECT nome", s, null), "sem FROM e com campo continua sendo erro");
+    }
 }
