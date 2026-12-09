@@ -116,6 +116,7 @@ public class AxonStatement implements Statement {
         if (currentResult == null) return null;
         AxonResultSetBackend backend = new AxonResultSetBackend(currentResult, shape);
         backend.limit(maxRows);
+        backend.owner(this);
         return JdbcProxy.create(ResultSet.class, backend);
     }
 
@@ -235,6 +236,18 @@ public class AxonStatement implements Statement {
     }
     @Override public SQLWarning getWarnings() throws SQLException { return null; }
     @Override public void clearWarnings() throws SQLException {}
-    @Override public <T> T unwrap(Class<T> iface) throws SQLException { return iface.cast(this); }
+    @Override public <T> T unwrap(Class<T> iface) throws SQLException {
+        if (iface.isInstance(this)) return iface.cast(this);
+        throw new SQLException(Messages.get("jdbc_unwrap_unsupported", iface.getName()));
+    }
+
+    // Variantes "Large" do JDBC 4.2: o driver limita contagens a int, e os valores sobem sem perda.
+    @Override public long executeLargeUpdate(String sql) throws SQLException { return executeUpdate(sql); }
+    @Override public long getLargeUpdateCount() throws SQLException { return getUpdateCount(); }
+    @Override public void setLargeMaxRows(long max) throws SQLException { setMaxRows((int) Math.min(Math.max(max, 0), Integer.MAX_VALUE)); }
+    @Override public long getLargeMaxRows() throws SQLException { return getMaxRows(); }
+    @Override public long[] executeLargeBatch() throws SQLException {
+        return Arrays.stream(executeBatch()).asLongStream().toArray();
+    }
     @Override public boolean isWrapperFor(Class<?> iface) throws SQLException { return iface.isInstance(this); }
 }

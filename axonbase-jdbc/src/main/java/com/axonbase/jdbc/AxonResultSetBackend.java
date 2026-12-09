@@ -4,6 +4,7 @@ import com.axonbase.value.AxonValue;
 
 import java.math.BigDecimal;
 import java.sql.*;
+import java.time.Instant;
 import java.util.*;
 
 /**
@@ -16,6 +17,8 @@ public class AxonResultSetBackend {
     private int rowIndex = -1;
     private boolean closed;
     private boolean lastWasNull;
+    private Statement owner;
+    private int fetchSize;
 
     public AxonResultSetBackend(AxonValue value) {
         if (value == null) return;
@@ -164,6 +167,126 @@ public class AxonResultSetBackend {
             default -> v.toString();
         };
     }
+    /** Statement que produziu o cursor; fica nulo nos resultados de metadados. */
+    void owner(Statement statement) { this.owner = statement; }
+
+    public Statement getStatement() { return owner; }
+
+    // Perguntas que DataGrip, DBeaver e Hibernate fazem ao cursor antes de ler valores.
+    public int getType() { return ResultSet.TYPE_SCROLL_INSENSITIVE; }
+    public int getConcurrency() { return ResultSet.CONCUR_READ_ONLY; }
+    public int getHoldability() { return ResultSet.CLOSE_CURSORS_AT_COMMIT; }
+    public int getFetchDirection() { return ResultSet.FETCH_FORWARD; }
+    public void setFetchDirection(int direction) throws SQLException {
+        if (direction != ResultSet.FETCH_FORWARD && direction != ResultSet.FETCH_REVERSE
+            && direction != ResultSet.FETCH_UNKNOWN) {
+            throw new SQLException("invalid fetch direction: " + direction);
+        }
+    }
+    public int getFetchSize() { return fetchSize; }
+    public void setFetchSize(int rows) throws SQLException {
+        if (rows < 0) throw new SQLException("invalid fetch size: " + rows);
+        this.fetchSize = rows;
+    }
+    public SQLWarning getWarnings() throws SQLException { ensureOpen(); return null; }
+    public void clearWarnings() throws SQLException { ensureOpen(); }
+
+    private void ensureOpen() throws SQLException {
+        if (closed) throw new SQLException("ResultSet is closed");
+    }
+
+    // Números em outros tamanhos e em decimal exato.
+    public short getShort(int i) throws SQLException { return getShort(colLabel(i)); }
+    public short getShort(String label) throws SQLException { return (short) getLong(label); }
+    public byte getByte(int i) throws SQLException { return getByte(colLabel(i)); }
+    public byte getByte(String label) throws SQLException { return (byte) getLong(label); }
+    public float getFloat(int i) throws SQLException { return getFloat(colLabel(i)); }
+    public float getFloat(String label) throws SQLException { return (float) getDouble(label); }
+    public BigDecimal getBigDecimal(int i) throws SQLException { return getBigDecimal(colLabel(i)); }
+    public BigDecimal getBigDecimal(String label) throws SQLException {
+        AxonValue v = col(label);
+        return lastWasNull ? null : number(label, v);
+    }
+    public BigDecimal getBigDecimal(int i, int scale) throws SQLException { return getBigDecimal(colLabel(i), scale); }
+    public BigDecimal getBigDecimal(String label, int scale) throws SQLException {
+        BigDecimal value = getBigDecimal(label);
+        return value == null ? null : value.setScale(scale, java.math.RoundingMode.HALF_UP);
+    }
+
+    public String getNString(int i) throws SQLException { return getString(i); }
+    public String getNString(String label) throws SQLException { return getString(label); }
+    public byte[] getBytes(int i) throws SQLException { return getBytes(colLabel(i)); }
+    public byte[] getBytes(String label) throws SQLException {
+        String text = getString(label);
+        return text == null ? null : text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    // Datas: um datetime do servidor ou um texto ISO-8601 com fuso.
+    private Instant instant(String label) throws SQLException {
+        AxonValue v = col(label);
+        if (lastWasNull) return null;
+        if (v.isDatetime()) return v.asInstant();
+        if (v.isString()) {
+            String text = v.asString().trim();
+            try {
+                return Instant.parse(text);
+            } catch (java.time.format.DateTimeParseException e) {
+                try {
+                    return java.time.OffsetDateTime.parse(text).toInstant();
+                } catch (java.time.format.DateTimeParseException ignored) {
+                    throw new SQLException("column " + label + " is not a date", e);
+                }
+            }
+        }
+        throw new SQLException("column " + label + " is not a date");
+    }
+    public Timestamp getTimestamp(int i) throws SQLException { return getTimestamp(colLabel(i)); }
+    public Timestamp getTimestamp(String label) throws SQLException {
+        Instant at = instant(label);
+        return at == null ? null : Timestamp.from(at);
+    }
+    public Timestamp getTimestamp(int i, Calendar zone) throws SQLException { return getTimestamp(i); }
+    public Timestamp getTimestamp(String label, Calendar zone) throws SQLException { return getTimestamp(label); }
+    public java.sql.Date getDate(int i) throws SQLException { return getDate(colLabel(i)); }
+    public java.sql.Date getDate(String label) throws SQLException {
+        Instant at = instant(label);
+        return at == null ? null : new java.sql.Date(at.toEpochMilli());
+    }
+    public java.sql.Date getDate(int i, Calendar zone) throws SQLException { return getDate(i); }
+    public java.sql.Date getDate(String label, Calendar zone) throws SQLException { return getDate(label); }
+    public Time getTime(int i) throws SQLException { return getTime(colLabel(i)); }
+    public Time getTime(String label) throws SQLException {
+        Instant at = instant(label);
+        return at == null ? null : new Time(at.toEpochMilli());
+    }
+    public Time getTime(int i, Calendar zone) throws SQLException { return getTime(i); }
+    public Time getTime(String label, Calendar zone) throws SQLException { return getTime(label); }
+
+    public <T> T getObject(int i, Class<T> type) throws SQLException { return getObject(colLabel(i), type); }
+    @SuppressWarnings("unchecked")
+    public <T> T getObject(String label, Class<T> type) throws SQLException {
+        if (type == null) throw new SQLException("type is required");
+        col(label);
+        if (lastWasNull) return null;
+        Object value;
+        if (type == String.class) value = getString(label);
+        else if (type == Long.class || type == long.class) value = getLong(label);
+        else if (type == Integer.class || type == int.class) value = getInt(label);
+        else if (type == Short.class || type == short.class) value = getShort(label);
+        else if (type == Byte.class || type == byte.class) value = getByte(label);
+        else if (type == Double.class || type == double.class) value = getDouble(label);
+        else if (type == Float.class || type == float.class) value = getFloat(label);
+        else if (type == Boolean.class || type == boolean.class) value = getBoolean(label);
+        else if (type == BigDecimal.class) value = getBigDecimal(label);
+        else if (type == Timestamp.class) value = getTimestamp(label);
+        else if (type == java.sql.Date.class) value = getDate(label);
+        else if (type == Time.class) value = getTime(label);
+        else if (type == Instant.class) value = instant(label);
+        else if (type == Object.class) value = getObject(label);
+        else throw new SQLException("conversion to " + type.getName() + " is not supported");
+        return (T) value;
+    }
+
     public int findColumn(String label) throws SQLException {
         int idx = columns.indexOf(label);
         if (idx < 0) throw new SQLException("column not found: " + label);

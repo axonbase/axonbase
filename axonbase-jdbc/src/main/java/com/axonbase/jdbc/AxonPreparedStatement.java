@@ -68,6 +68,7 @@ public class AxonPreparedStatement extends AxonStatement implements PreparedStat
     public ResultSet executeQuery() throws SQLException { execute(); return getResultSet(); }
     @Override
     public int executeUpdate() throws SQLException { return super.executeUpdate(buildSql()); }
+    @Override public long executeLargeUpdate() throws SQLException { return executeUpdate(); }
 
     /** Número ou booleano sem aspas. Um negativo ganha um espaço antes: {@code -?} viraria o comentário {@code --}. */
     private static void appendBare(StringBuilder sb, String value) {
