@@ -32,6 +32,9 @@ public class AxonResultSetMetaData implements ResultSetMetaData {
     @Override public boolean isReadOnly(int column) { return true; }
     @Override public boolean isWritable(int column) { return false; }
     @Override public boolean isDefinitelyWritable(int column) { return false; }
-    @Override public <T> T unwrap(Class<T> iface) throws SQLException { return iface.cast(this); }
+    @Override public <T> T unwrap(Class<T> iface) throws SQLException {
+        if (iface.isInstance(this)) return iface.cast(this);
+        throw new SQLException("not a wrapper for " + iface.getName());
+    }
     @Override public boolean isWrapperFor(Class<?> iface) throws SQLException { return iface.isInstance(this); }
 }

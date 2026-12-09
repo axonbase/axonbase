@@ -289,7 +289,10 @@ public class AxonDatabaseMetaData implements DatabaseMetaData {
     @Override public ResultSet getIndexInfo(String c, String s, String t, boolean u, boolean a) { return JdbcProxy.create(ResultSet.class, new AxonResultSetBackend(AxonValue.array(List.of()))); }
     @Override public ResultSet getUDTs(String c, String s, String t, int[] types) { return JdbcProxy.create(ResultSet.class, new AxonResultSetBackend(AxonValue.array(List.of()))); }
     @Override public ResultSet getClientInfoProperties() { return JdbcProxy.create(ResultSet.class, new AxonResultSetBackend(AxonValue.array(List.of()))); }
-    @Override public <T> T unwrap(Class<T> iface) { return iface.cast(this); }
+    @Override public <T> T unwrap(Class<T> iface) throws SQLException {
+        if (iface.isInstance(this)) return iface.cast(this);
+        throw new SQLException("not a wrapper for " + iface.getName());
+    }
     @Override public boolean isWrapperFor(Class<?> iface) { return iface.isInstance(this); }
     @Override public Connection getConnection() { return connection; }
     @Override public boolean storesMixedCaseQuotedIdentifiers() { return true; }

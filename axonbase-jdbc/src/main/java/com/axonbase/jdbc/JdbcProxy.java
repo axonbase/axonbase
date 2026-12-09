@@ -26,6 +26,13 @@ public final class JdbcProxy {
     private record Handler(Object delegate) implements InvocationHandler {
         @Override
         public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            if (args != null && args.length == 1 && args[0] instanceof Class<?> wanted) {
+                if (method.getName().equals("isWrapperFor")) return wanted.isInstance(proxy);
+                if (method.getName().equals("unwrap")) {
+                    if (wanted.isInstance(proxy)) return wanted.cast(proxy);
+                    throw new SQLException("not a wrapper for " + wanted.getName());
+                }
+            }
             try {
                 Method real = delegate.getClass().getMethod(method.getName(), method.getParameterTypes());
                 return real.invoke(delegate, args);
