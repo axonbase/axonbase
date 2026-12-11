@@ -65,6 +65,29 @@ jobs:
           python -m build axonbase-sdk-python
           python -m twine check axonbase-sdk-python/dist/*
 
+  python-integrations:
+    name: Python SDK with LangChain and Agno on a real server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Start AxonBase from this commit
+        run: |
+          docker build -t axonbase:ci .
+          export AXON_ROOT_PASSWORD="$(openssl rand -hex 16)" AXON_SECRET="$(openssl rand -hex 32)"
+          echo "AXON_TEST_PASSWORD=$AXON_ROOT_PASSWORD" >> "$GITHUB_ENV"
+          docker run -d --name axonbase --network host -e AXON_ROOT_PASSWORD -e AXON_SECRET axonbase:ci
+          curl -sf --retry 60 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/health
+      - name: Run the SDK tests against it
+        env:
+          AXON_TEST_URL: ws://127.0.0.1:8000/rpc/ws
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e 'axonbase-sdk-python[test,langchain,agno]' langchain-tests sqlalchemy openai
+          python -m pytest axonbase-sdk-python/tests
+
   dotnet:
     name: .NET SDK
     runs-on: ubuntu-latest
