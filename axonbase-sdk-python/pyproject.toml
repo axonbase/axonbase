@@ -16,8 +16,8 @@ authors = [{name = "AxonBase"}]
 [project.optional-dependencies]
 test = ["pytest>=8.0", "pytest-asyncio>=0.23"]
 openai = ["openai>=1.0"]
-langchain = ["langchain-core>=0.2"]
-agno = ["agno>=1.0"]
+langchain = ["langchain-core>=1.0"]
+agno = ["agno>=3.0"]
 
 [project.urls]
 Homepage = "https://github.com/axonbase/axonbase"

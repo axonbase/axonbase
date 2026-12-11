@@ -3692,7 +3692,22 @@ public final class Executor {
         int wanted = sel.limit() == null ? 10 : Math.max(1, (int) eval(sel.limit()).asLong());
         int efSearch = Math.max(index.hnswEfs(), wanted * 8);
         Set<String> candidateIds = hnswCandidates(db, table.name(), index, query, efSearch);
-        return docsFromKeys(db, table.name(), candidateIds);
+        List<Document> docs = docsFromKeys(db, table.name(), candidateIds);
+        // WHERE, PERMISSIONS e Data Rules só são aplicados aos candidatos: com um filtro seletivo, os que passam
+        // podem ser menos do que existem na tabela. Nesse caso a varredura dá a resposta exata.
+        int start = sel.start() == null ? 0 : Math.max(0, (int) eval(sel.start()).asLong());
+        return enoughSurvive(sel, docs, wanted + start) ? docs : fallback.get();
+    }
+
+    private boolean enoughSurvive(Statement.Select sel, List<Document> candidates, int needed) {
+        List<Document> survivors = new ArrayList<>(candidates);
+        if (sel.cond() != null) {
+            survivors.removeIf(doc -> !truthy(evalCond(sel.cond(), doc)));
+        }
+        applyDataRulesFilter(survivors);
+        removeDenied(survivors, sel.from());
+        // sem filtro nenhum, menos candidatos que o pedido quer dizer que a tabela é pequena
+        return survivors.size() >= needed || survivors.size() == candidates.size();
     }
 
     /**
@@ -6941,11 +6956,10 @@ return score;
                 throw errorStmt(Messages.get("stmt_table_undefined", table));
             }
             if (removed != null) {
+                // o que sobrasse de um índice voltaria num índice recriado com o mesmo nome
                 for (Catalog.IndexDef index : removed.indexes().values()) {
-                    if (index.geo()) {
-                        purgeIndexEntries(db, table, index);
-                        records(db).delete(buildMarkerKey(db, table, index.name()));
-                    }
+                    purgeIndexEntries(db, table, index);
+                    records(db).delete(buildMarkerKey(db, table, index.name()));
                 }
             }
         } finally {
@@ -7788,14 +7802,26 @@ return score;
         AxonValue base = idiomBase(root, doc);
         for (int at = 0; at < parts.size(); at++) {
             AxonValue from = base;
-            base = applyPart(base, parts.get(at));
-            if (at + 1 < parts.size() && parts.get(at) instanceof Expr.Part.Graph graph
+            Expr.Part part = parts.get(at);
+            // ->aresta[WHERE ...]: a condição faz parte do passo de grafo, é nele que as arestas ainda existem
+            List<Expr> conditions = new ArrayList<>();
+            while (part instanceof Expr.Part.Graph && at + 1 < parts.size()
+                && parts.get(at + 1) instanceof Expr.Part.Where where) {
+                conditions.add(where.cond());
+                at++;
+            }
+            base = conditions.isEmpty()
+                ? applyPart(base, part)
+                : graphTraverseWhere(base, (Expr.Part.Graph) part, conditions);
+            if (at + 1 < parts.size() && part instanceof Expr.Part.Graph graph
                 && graph.lookup() instanceof Expr.Ident edge
                 && parts.get(at + 1) instanceof Expr.Part.Field field) {
                 // ->aresta.campo: vale o campo do registro alcançado; sem ele, a propriedade da aresta
                 AxonValue read = fieldAccess(base, field.name());
                 boolean missing = read.isNull() || read.isNone() || read.isArray() && read.asArray().isEmpty();
-                base = missing ? edgeProperty(from, graph.direction(), edge.name(), field.name(), read) : read;
+                base = missing
+                    ? edgeProperty(from, graph.direction(), edge.name(), field.name(), conditions, read)
+                    : read;
                 at++;
             }
         }
@@ -7804,7 +7830,7 @@ return score;
 
     /** A propriedade {@code name} das arestas {@code kind} que saem (ou chegam) nos registros de {@code from}. */
     private AxonValue edgeProperty(AxonValue from, Expr.Direction direction, String kind, String name,
-                                   AxonValue absent) {
+                                   List<Expr> conditions, AxonValue absent) {
         Database db = db();
         List<String> dirs = direction == Expr.Direction.BOTH
             ? List.of("out", "in")
@@ -7826,9 +7852,13 @@ return score;
                     }
                     Map<String, AxonValue> properties = edgeProperties(db, key);
                     AxonValue value = properties.get(name);
-                    if (value != null && !value.isNull() && !value.isNone()
-                        && readsEdge(db, id.asRecordId(), dir, kind,
-                            new AxonValue.RecordId(parts[1], parseKeyVal(parts[2])), properties)) {
+                    if (value == null || value.isNull() || value.isNone()) {
+                        continue;
+                    }
+                    AxonValue.RecordId target = new AxonValue.RecordId(parts[1], parseKeyVal(parts[2]));
+                    if (readsEdge(db, id.asRecordId(), dir, kind, target, properties)
+                        && (conditions.isEmpty()
+                            || edgeMatches(id.asRecordId(), dir, kind, target, properties, conditions))) {
                         found.add(value);
                     }
                 }
@@ -7933,15 +7963,8 @@ return score;
      */
     private AxonValue graphTraverse(AxonValue v, Expr.Part.Graph g) {
         Database db = db();
-        List<AxonValue> sources = new ArrayList<>();
-        if (v.isArray()) {
-            sources.addAll(v.asArray());
-        } else if (v.isRecordId()) {
-            sources.add(v);
-        } else if (v.isObject() && v.asObject().get("id") != null
-            && v.asObject().get("id").isRecordId()) {
-            sources.add(v.asObject().get("id"));
-        } else {
+        List<AxonValue> sources = graphSources(v);
+        if (sources == null) {
             return AxonValue.array(List.of());
         }
         String want = g.lookup() instanceof Expr.Ident lookup ? lookup.name() : "*";
@@ -7970,6 +7993,95 @@ return score;
             return results.get(0);
         }
         return AxonValue.array(results);
+    }
+
+    /** Os registros de onde um passo de grafo parte, ou {@code null} quando o valor não aponta para nenhum. */
+    private List<AxonValue> graphSources(AxonValue v) {
+        if (v.isArray()) {
+            return v.asArray();
+        }
+        if (v.isRecordId()) {
+            return List.of(v);
+        }
+        if (v.isObject() && v.asObject().get("id") != null && v.asObject().get("id").isRecordId()) {
+            return List.of(v.asObject().get("id"));
+        }
+        return null;
+    }
+
+    /**
+     * Passo de grafo com WHERE. Sobre uma aresta, a condição enxerga as propriedades dela, {@code in} e {@code out}, e
+     * só as que o usuário pode ler contam, para o filtro não revelar o que o SELECT esconde. Quando o termo é a tabela
+     * de destino ({@code ->k->pessoa[WHERE ...]}), a condição enxerga o registro.
+     */
+    private AxonValue graphTraverseWhere(AxonValue v, Expr.Part.Graph g, List<Expr> conditions) {
+        Database db = db();
+        List<AxonValue> sources = graphSources(v);
+        if (sources == null) {
+            return AxonValue.array(List.of());
+        }
+        String want = g.lookup() instanceof Expr.Ident lookup ? lookup.name() : "*";
+        List<String> dirs = g.direction() == Expr.Direction.BOTH
+            ? List.of("out", "in")
+            : List.of(g.direction() == Expr.Direction.IN ? "in" : "out");
+
+        List<AxonValue> results = new ArrayList<>();
+        boolean isEdge = false;
+        for (AxonValue source : sources) {
+            if (!source.isRecordId()) {
+                continue;
+            }
+            AxonValue.RecordId from = source.asRecordId();
+            for (String dir : dirs) {
+                String prefix = edgePrefix(db, dir, from);
+                for (String key : records(db).keysWithPrefix(prefix)) {
+                    String[] parts = key.substring(prefix.length()).split("\\|", -1);
+                    if (parts.length != 3 || !want.equals("*") && !want.equals(parts[0])) {
+                        continue;
+                    }
+                    isEdge = true;
+                    AxonValue.RecordId target = new AxonValue.RecordId(parts[1], parseKeyVal(parts[2]));
+                    Map<String, AxonValue> properties = edgeProperties(db, key);
+                    if (readsEdge(db, from, dir, parts[0], target, properties)
+                        && edgeMatches(from, dir, parts[0], target, properties, conditions)) {
+                        results.add(AxonValue.record(parts[1], parseKeyVal(parts[2])));
+                    }
+                }
+            }
+        }
+        if (!isEdge && !want.equals("*")) {
+            for (AxonValue source : sources) {
+                if (source.isRecordId() && source.asRecordId().table().equals(want)
+                    && recordMatches(source.asRecordId(), conditions)) {
+                    results.add(source);
+                }
+            }
+        }
+        return results.size() == 1 ? results.get(0) : AxonValue.array(results);
+    }
+
+    private boolean edgeMatches(AxonValue.RecordId source, String dir, String kind, AxonValue.RecordId target,
+                                Map<String, AxonValue> properties, List<Expr> conditions) {
+        boolean out = dir.equals("out");
+        AxonValue.RecordId in = out ? source : target;
+        AxonValue.RecordId end = out ? target : source;
+        Map<String, AxonValue> edge = new LinkedHashMap<>(properties);
+        edge.put("in", AxonValue.record(in.table(), in.key()));
+        edge.put("out", AxonValue.record(end.table(), end.key()));
+        Document doc = new Document(new RecordId(kind, AxonValue.str("")), AxonValue.object(edge));
+        return conditions.stream().allMatch(c -> truthy(evalExprInDoc(c, doc)));
+    }
+
+    /** Um registro que o usuário não pode ler não passa em filtro nenhum. */
+    private boolean recordMatches(AxonValue.RecordId rid, List<Expr> conditions) {
+        AxonValue record = fetchOne(rid);
+        if (record == null) {
+            return false;
+        }
+        Object key = rid.key();
+        Document doc = new Document(
+            new RecordId(rid.table(), key instanceof AxonValue value ? value : keyOf(key)), record);
+        return conditions.stream().allMatch(c -> truthy(evalExprInDoc(c, doc)));
     }
 
     /** Vértices ligados a {@code from} numa direção, filtrando pelo tipo da aresta. */

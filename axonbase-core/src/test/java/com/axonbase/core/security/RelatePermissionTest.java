@@ -246,4 +246,18 @@ class RelatePermissionTest {
         assertTrue(connected(ds, "pessoa:ana", "pessoa:bia"));
         assertEquals(false, connected(ds, "pessoa:ana", "pessoa:cai"));
     }
+
+    @Test
+    @DisplayName("o WHERE da travessia não enxerga a aresta que o FOR select esconde")
+    void filtroDaTravessiaNaoRevelaArestaEscondida() {
+        Datastore ds = ds("DEFINE TABLE segue SCHEMALESS PERMISSIONS FOR select WHERE peso < 5");
+        run(ds, "RELATE pessoa:ana->segue->pessoa:bia SET peso = 1");
+        run(ds, "RELATE pessoa:ana->segue->pessoa:cai SET peso = 9");
+
+        assertEquals("pessoa:bia",
+            ds.execute("RETURN pessoa:ana->segue[WHERE peso > 0]->pessoa", ana(), null).toString());
+        // a condição que só a aresta escondida satisfaz não devolve nada, então o valor dela não se descobre
+        assertEquals(0,
+            ds.execute("RETURN pessoa:ana->segue[WHERE peso > 5]->pessoa", ana(), null).asArray().size());
+    }
 }

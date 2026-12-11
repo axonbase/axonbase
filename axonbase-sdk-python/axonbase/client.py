@@ -40,6 +40,8 @@ class Axon:
         self._hello = None
         self._closed = False
         self._loop = None
+        self._reconnecting: asyncio.Lock | None = None
+        self._usable: asyncio.Event | None = None
 
     async def _open_ws(self):
         self._ws = await websockets.connect(self.url, ssl=self.ssl_context)
@@ -50,7 +52,7 @@ class Axon:
         self._hello = parsed["hello"]
         self._handshake_received = True
         self._loop = asyncio.get_running_loop()
-        asyncio.ensure_future(self._listen())
+        asyncio.ensure_future(self._listen(self._ws))
 
     @classmethod
     async def connect(cls, url: str, **kwargs):
@@ -70,15 +72,19 @@ class Axon:
             "version": PROTOCOL_VERSION,
         }
         fut = self._loop.create_future()
-        self._pending[_id] = fut
+        ws = self._ws
+        self._pending[_id] = (fut, ws)
         try:
-            await self._ws.send(json.dumps(request))
+            await ws.send(json.dumps(request))
             return await asyncio.wait_for(fut, self.timeout)
         finally:
             self._pending.pop(_id, None)
 
     async def _call(self, method: str, params: list, retries: int = 3) -> Any:
         for attempt in range(retries):
+            if self._usable is not None:
+                await self._usable.wait()
+            used = self._ws
             try:
                 response = await self._send_recv(method, params)
                 if "error" in response:
@@ -92,15 +98,29 @@ class Axon:
                 return response.get("result")
             except (websockets.ConnectionClosed, BrokenPipeError) as e:
                 if attempt < retries - 1 and self.reconnect:
-                    await asyncio.sleep(self.reconnect_interval)
-                    await self._open_ws()
-                    if self._namespace:
-                        await self._send_recv("use", [self._namespace, self._database])
-                    if self._auth:
-                        await self._send_recv("authenticate", [self._auth])
+                    await self._reopen(used)
                     continue
                 raise AxonSdkError(f"conexão perdida: {e}") from e
         raise AxonSdkError("falha após tentativas de reconexão")
+
+    async def _reopen(self, broken):
+        """One new connection for everyone who lost ``broken``, authenticated before anyone else uses it."""
+        if self._reconnecting is None:
+            self._reconnecting, self._usable = asyncio.Lock(), asyncio.Event()
+            self._usable.set()
+        async with self._reconnecting:
+            if self._ws is not broken:
+                return
+            self._usable.clear()
+            try:
+                await asyncio.sleep(self.reconnect_interval)
+                await self._open_ws()
+                if self._auth:
+                    await self._send_recv("authenticate", [self._auth])
+                if self._namespace:
+                    await self._send_recv("use", [self._namespace, self._database])
+            finally:
+                self._usable.set()
 
     async def _reconnect_to(self, new_url: str):
         if self._ws:
@@ -108,16 +128,12 @@ class Axon:
         self._handshake_received = False
         self._hello = None
         self.url = new_url
-        await self._open_ws()
-        if self._namespace:
-            await self._send_recv("use", [self._namespace, self._database])
-        if self._auth:
-            await self._send_recv("authenticate", [self._auth])
+        await self._reopen(self._ws)
 
-    async def _listen(self):
-        while not self._closed and self._ws:
+    async def _listen(self, ws):
+        while not self._closed:
             try:
-                msg = await self._ws.recv()
+                msg = await ws.recv()
             except websockets.ConnectionClosed:
                 break
             try:
@@ -134,9 +150,13 @@ class Axon:
                     continue
                 rpc_id = parsed.get("id")
                 if rpc_id is not None and rpc_id in self._pending:
-                    fut = self._pending.pop(rpc_id)
+                    fut, _ = self._pending.pop(rpc_id)
                     if not fut.done():
                         fut.set_result(parsed)
+        # o pedido pode ter sido executado, então não é repetido: quem espera recebe o erro na hora
+        for rpc_id, (fut, sent_on) in list(self._pending.items()):
+            if sent_on is ws and not fut.done():
+                fut.set_exception(AxonSdkError("conexão perdida antes da resposta"))
 
     # ============================================================
     # RPC methods
