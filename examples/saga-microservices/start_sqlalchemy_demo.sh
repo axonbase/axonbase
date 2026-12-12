@@ -36,6 +36,17 @@ PYTHONPATH="$ROOT/axonbase-sdk-python" nohup python3 -m uvicorn payment_service_
 PYTHONPATH="$ROOT/axonbase-sdk-python" nohup python3 -m uvicorn invoice_service_sqlalchemy:app --app-dir "$EXAMPLE_DIR" --port 9102 >"$DATA_DIR/invoice-service.log" 2>&1 </dev/null &
 PYTHONPATH="$ROOT/axonbase-sdk-python" nohup python3 -m uvicorn stock_service_sqlalchemy:app --app-dir "$EXAMPLE_DIR" --port 9103 >"$DATA_DIR/stock-service.log" 2>&1 </dev/null &
 
-sleep 3
+# A subida do servidor varia de máquina para máquina: espera cada porta responder antes de preparar os dados.
+wait_for() {
+  local url="$1"
+  for _ in $(seq 1 60); do
+    curl -fs -o /dev/null "$url" && return 0
+    sleep 1
+  done
+  printf 'No answer from %s after 60s. Logs: %s\n' "$url" "$DATA_DIR" >&2
+  return 1
+}
+for port in 8000 8011 8012 8013; do wait_for "http://127.0.0.1:$port/health"; done
+for port in 9101 9102 9103; do wait_for "http://127.0.0.1:$port/openapi.json"; done
 PYTHONPATH="$ROOT/axonbase-sdk-python" python3 "$EXAMPLE_DIR/prepare_sqlalchemy_demo.py"
 printf 'Services are ready at http://127.0.0.1:9101. Logs: %s\n' "$DATA_DIR"
