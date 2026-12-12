@@ -65,6 +65,12 @@ class DatabaseLinkScopedUserTest {
     }
 
     @Test
+    void escopoNuloValeComoAusente() throws Exception {
+        assertEquals(200,
+            signin("{\"user\":\"root\",\"pass\":\"root-password\",\"ns\":null,\"db\":null}").statusCode());
+    }
+
+    @Test
     void ligacaoComUsuarioDoBancoDeDadosLeGravaECompensa() {
         link("estoque", "operador");
         localRun("CREATE SAGA pedido WITH DATABASES 'estoque'");
