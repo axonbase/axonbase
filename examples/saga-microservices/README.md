@@ -12,7 +12,7 @@ Inicie tudo com:
 bash start_sqlalchemy_demo.sh
 ```
 
-O script inicia o orquestrador em `8000`, os participantes em `8011`, `8012` e `8013`, e os serviços FastAPI em `9101`, `9102` e `9103`. Em seguida, cria as tabelas, o estoque inicial de 10 unidades, os DATABASE LINKs e a definição da SAGA. O exemplo reserva uma unidade, deixando o estoque em 9 após uma execução bem-sucedida.
+O script inicia o orquestrador em `8000`, os participantes em `8011`, `8012` e `8013`, e os serviços FastAPI em `9101`, `9102` e `9103`. Em seguida, cria as tabelas, o estoque inicial de 10 unidades, os DATABASE LINKs e a definição da SAGA. O exemplo reserva uma unidade, deixando o estoque em 9 após uma execução bem-sucedida. Numa falha, a compensação devolve a unidade. As duas versões, com e sem SQLAlchemy, aceitam `fail_at=invoice` e `fail_at=stock`.
 
 ## AxonQL direto
 

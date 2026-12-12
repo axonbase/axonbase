@@ -1,4 +1,5 @@
 from fastapi import FastAPI, Header, HTTPException
+from sqlalchemy import text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from axonbase.sqlalchemy import SagaExecuteTransaction
@@ -30,6 +31,8 @@ def reserve_stock(
         with SagaExecuteTransaction(STOCK, "pedido") as transaction:
             transaction.begin(x_correlation_id)
             transaction.add(StockReservation(id=order_id, order_id=order_id, status="RESERVED"))
+            # pela mesma sessão da SAGA: a baixa vira um passo e a compensação devolve a unidade
+            transaction.session.execute(text("UPDATE stock:main SET quantity = quantity - 1"))
             if fail_at == "stock":
                 raise RuntimeError("simulated stock failure")
             transaction.commit()
