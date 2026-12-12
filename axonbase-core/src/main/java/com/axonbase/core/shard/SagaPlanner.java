@@ -16,6 +16,7 @@ import java.util.Map;
 final class SagaPlanner {
 
     private static final String RUNNING = "RUNNING";
+    private static final String COMPENSATING = "COMPENSATING";
 
     private final GatewayContext context;
 
@@ -51,7 +52,16 @@ final class SagaPlanner {
             GatewayRules.requireNoMigration(map);
         }
         GatewaySession.Saga saga = new GatewaySession.Saga(name, correlationId);
-        List<String> open = new ArrayList<>(running(map, session, saga));
+        // não se desfaz o que um shard já confirmou, nem se confirma o que outro já começou a desfazer: sairia uma
+        // transação metade de cada jeito, informada como sucesso
+        List<String> opposite = cancel ? inState(map, session, saga, "COMMITTED")
+            : inState(map, session, saga, COMPENSATING, "FAILED");
+        if (!opposite.isEmpty()) {
+            throw ShardException.refused("saga_inactive", correlationId);
+        }
+        // o CANCEL também retoma o shard que parou no meio da compensação
+        List<String> open = new ArrayList<>(cancel ? inState(map, session, saga, RUNNING, COMPENSATING)
+            : running(map, session, saga));
         if (open.isEmpty()) {
             throw ShardException.refused("saga_inactive", correlationId);
         }
@@ -85,7 +95,8 @@ final class SagaPlanner {
                 continue;
             }
             AxonValue found = reply.asObject().get("saga");
-            if (saga.isNull() && found != null && found.isObject()) {
+            // vale o shard menos adiantado: um COMMITTED parcial não pode parecer a transação inteira
+            if (found != null && found.isObject() && (saga.isNull() || progress(found) < progress(saga))) {
                 saga = found;
             }
             AxonValue listed = reply.asObject().get("steps");
@@ -133,13 +144,25 @@ final class SagaPlanner {
     }
 
     private List<String> running(ShardMap map, GatewaySession session, GatewaySession.Saga saga) {
-        List<String> open = new ArrayList<>();
+        return inState(map, session, saga, RUNNING);
+    }
+
+    private List<String> inState(ShardMap map, GatewaySession session, GatewaySession.Saga saga, String... states) {
+        List<String> found = new ArrayList<>();
         for (String shard : map.shardIds()) {
-            if (RUNNING.equals(state(map, session, shard, saga))) {
-                open.add(shard);
+            String state = state(map, session, shard, saga);
+            if (state != null && List.of(states).contains(state)) {
+                found.add(shard);
             }
         }
-        return open;
+        return found;
+    }
+
+    /** Quanto menor, mais trabalho pendente: RUNNING, depois COMPENSATING, depois os estados finais. */
+    private static int progress(AxonValue saga) {
+        AxonValue status = saga.asObject().get("status");
+        String state = status != null && status.isString() ? status.asString() : "";
+        return RUNNING.equals(state) ? 0 : COMPENSATING.equals(state) ? 1 : 2;
     }
 
     /** O estado da saga no shard, ou {@code null} se ele não a conhece. */
