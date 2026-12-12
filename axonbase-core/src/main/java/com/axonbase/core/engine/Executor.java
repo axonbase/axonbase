@@ -786,24 +786,35 @@ public final class Executor {
 
     /**
      * A trava que a sentença precisa antes de ler o que vai alterar. Numa transação explícita não há nenhuma aqui:
-     * quem ordena é o COMMIT.
+     * quem ordena é o COMMIT. Quem só lê não entra na fila: não grava, e não pode segurar quem grava.
      */
     private WriteGate.Held writeGate(Statement statement) {
-        if (!ds.ordersWrites(session)) {
+        if (!ds.ordersWrites(session) || session.readOnly() || !(writes(statement)
+            || statement instanceof Statement.IfElse) || ds.findDatabase(session.namespace(), session.database())
+            == null) {
             return ds.writeGate().none();
         }
+        // o que grava por dentro pode alcançar qualquer tabela, e depois da primeira trava não se pede outra
+        if (NestedStatements.any(statement, Executor::writes)) {
+            return ds.writeGate().database(currentDatabase());
+        }
         return switch (statement) {
-            case Statement.Update u -> gateFor(u.target());
-            case Statement.Delete d -> gateFor(d.target());
+            case Statement.Update u -> gateFor(u.target(), statement);
+            case Statement.Delete d -> gateFor(d.target(), statement);
             case Statement.Create c -> gateForInsert(writtenTable(c.target()));
             case Statement.Insert i -> gateForInsert(i.table());
+            // um IF sem escrita nenhuma não ordena nada
+            case Statement.IfElse ignored -> ds.writeGate().none();
             // podem gravar em qualquer tabela
-            case Statement.Relate ignored -> ds.writeGate().database(currentDatabase());
-            case Statement.Unrelate ignored -> ds.writeGate().database(currentDatabase());
-            case Statement.IfElse ignored -> ds.writeGate().database(currentDatabase());
-            case Statement.CallProgram ignored -> ds.writeGate().database(currentDatabase());
-            default -> ds.writeGate().none();
+            default -> ds.writeGate().database(currentDatabase());
         };
+    }
+
+    private static boolean writes(Statement statement) {
+        return statement instanceof Statement.Create || statement instanceof Statement.Insert
+            || statement instanceof Statement.Update || statement instanceof Statement.Delete
+            || statement instanceof Statement.Relate || statement instanceof Statement.Unrelate
+            || statement instanceof Statement.CallProgram;
     }
 
     private String currentDatabase() {
@@ -824,23 +835,30 @@ public final class Executor {
         return database == null ? null : database.catalog().table(table);
     }
 
-    private WriteGate.Held gateFor(Expr target) {
+    private WriteGate.Held gateFor(Expr target, Statement statement) {
         Expr.Qualified qualified = target instanceof Expr.Qualified q ? q
             : target instanceof Expr.RecordId r && r.table() instanceof Expr.Qualified q ? q : null;
-        if (qualified != null) {
-            // pela ligação quem ordena é o servidor de lá, e segurar a trava daqui poderia esperar por ele mesmo
-            return ds.databaseLink(session.namespace(), qualified.link()) != null
-                ? ds.writeGate().none()
-                : ds.writeGate().database(session.namespace() + '\u0000' + qualified.link());
-        }
         String table = writtenTable(target);
+        if (qualified != null) {
+            if (qualified.link().equals(session.namespace())) {
+                // namespace.tabela é a tabela deste banco de dados, e entra na mesma fila que o nome sozinho
+                table = qualified.table();
+            } else {
+                // pela ligação quem ordena é o servidor de lá, e segurar a trava daqui poderia esperar por ele mesmo
+                return ds.databaseLink(session.namespace(), qualified.link()) != null
+                    ? ds.writeGate().none()
+                    : ds.writeGate().database(session.namespace() + '\u0000' + qualified.link());
+            }
+        }
         Catalog.TableDef def = definition(table);
-        if (table == null || def != null && !def.events().isEmpty()) {
+        // sem a definição não há como saber o que a tabela exige, nem vale criar uma trava para um nome qualquer
+        if (def == null || !def.events().isEmpty()) {
             return ds.writeGate().database(currentDatabase());
         }
-        // um registro só pode ir sozinho quando nada na tabela compara um registro com os outros
-        if (target instanceof Expr.RecordId rid && def != null && def.indexes().isEmpty() && def.fields().isEmpty()
-            && def.checks().isEmpty()) {
+        // um registro só pode ir sozinho quando nada compara um registro com os outros
+        if (target instanceof Expr.RecordId rid && def.indexes().isEmpty()
+            && def.fields().values().stream().noneMatch(Catalog.FieldDef::primaryKey)
+            && !NestedStatements.any(statement, nested -> true)) {
             return ds.writeGate().record(currentDatabase(), table, table + ':' + recordKey(rid.key()));
         }
         return ds.writeGate().table(currentDatabase(), table);

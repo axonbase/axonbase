@@ -189,6 +189,30 @@ class ConcurrentAutocommitTest {
         }
     }
 
+    @Test
+    void numeracaoGeradaDentroDeUmaInclusaoNaoRepete() throws Exception {
+        Datastore ds = new Datastore(new MemoryBackend());
+        run(ds, "CREATE contador:a SET n = 0");
+        run(ds, "DEFINE TABLE pedido");
+        run(ds, "DEFINE FIELD numero ON TABLE pedido TYPE any");
+
+        together(100, () -> run(ds, "CREATE pedido SET numero = { UPDATE contador:a SET n = n + 1 }"));
+
+        assertEquals(100, number(ds, "SELECT VALUE n FROM contador:a"));
+    }
+
+    @Test
+    void tabelaComNamespaceNaFrenteEntraNaMesmaFila() throws Exception {
+        Datastore ds = new Datastore(new MemoryBackend());
+        run(ds, "CREATE contador:a SET n = 0");
+        AtomicInteger next = new AtomicInteger();
+
+        together(300, () -> run(ds, next.getAndIncrement() % 2 == 0
+            ? "UPDATE contador:a SET n = n + 1" : "UPDATE t.contador:a SET n = n + 1"));
+
+        assertEquals(300, number(ds, "SELECT VALUE n FROM contador:a"));
+    }
+
     private static Session session() {
         Session session = Session.create();
         session.namespace("t");
