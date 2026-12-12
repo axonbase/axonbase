@@ -112,8 +112,10 @@ public class DatabaseLinkClient {
         if (def.user() == null || def.user().isBlank() || def.password() == null || def.password().isBlank()) {
             return null;
         }
+        // o namespace e o banco de dados da ligação deixam entrar um usuário definido só neles; root entra igual
         String credentials = AxonJson.write(AxonValue.object(Map.of(
-            "user", AxonValue.str(def.user()), "pass", AxonValue.str(def.password()))));
+            "user", AxonValue.str(def.user()), "pass", AxonValue.str(def.password()),
+            "ns", AxonValue.str(def.ns()), "db", AxonValue.str(def.db()))));
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create(baseUrl + "/signin"))
             .header("Content-Type", "application/json")

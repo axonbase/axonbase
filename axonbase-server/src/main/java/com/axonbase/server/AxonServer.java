@@ -1571,6 +1571,11 @@ public final class AxonServer {
         }
     }
 
+    /** Há clientes que escrevem os campos vazios como {@code null}: vale o mesmo que não mandar. */
+    private static AxonValue orAbsent(AxonValue value) {
+        return value == null || value.isNull() ? null : value;
+    }
+
     private final class SigninServlet extends HttpServlet {
         @Override
         protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -1582,9 +1587,17 @@ public final class AxonServer {
             }
             String user = v.asObject().get("user").asString();
             String pass = v.asObject().get("pass").asString();
+            // usuário de namespace ou de banco de dados diz onde foi definido; sem isso só o de escopo root entra
+            AxonValue ns = orAbsent(v.asObject().get("ns"));
+            AxonValue db = orAbsent(v.asObject().get("db"));
+            if (ns != null && !ns.isString() || db != null && !db.isString()) {
+                json(resp, 400, "{\"code\":-32002,\"message\":\"" + esc(Messages.get("auth_invalid")) + "\"}");
+                return;
+            }
             String token;
             if (auth != null) {
-                token = auth.signin(user, pass);
+                token = auth.signin(user, pass, ns == null ? null : ns.asString(), db == null ? null : db.asString(),
+                    null);
             } else {
                 token = Jwt.sign(secret, Map.of("id", user), 3600_000L).value();
             }

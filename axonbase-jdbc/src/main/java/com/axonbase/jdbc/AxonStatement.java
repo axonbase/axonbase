@@ -82,7 +82,7 @@ public class AxonStatement implements Statement {
         } catch (SQLException e) {
             throw e;
         } catch (Exception e) {
-            throw new SQLException(Messages.get("jdbc_execute_failed", sql), e);
+            throw AxonConnection.failure(Messages.get("jdbc_execute_failed", sql), e);
         }
     }
 

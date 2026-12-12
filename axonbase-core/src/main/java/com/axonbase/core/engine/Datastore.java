@@ -1239,6 +1239,18 @@ public final class Datastore {
         }
     }
 
+    private final WriteGate writeGate = new WriteGate();
+
+    WriteGate writeGate() {
+        return writeGate;
+    }
+
+    /** Só o único servidor ordena por travas, e só fora de transação: no cluster a transação implícita já resolve. */
+    boolean ordersWrites(Session session) {
+        return commitCoordinator == null && !session.inTransaction()
+            && session.namespace() != null && session.database() != null;
+    }
+
     private <T> T autocommitAdmitted(Session session, java.util.function.Supplier<T> work) {
         for (int attempt = 1; ; attempt++) {
             beginSession(session);
@@ -2153,15 +2165,22 @@ public final class Datastore {
         // confirmação, e qualquer mudança entre os dois passos vira conflito.
         CommitCoordinator coordinator = commitCoordinator;
         Long validated = coordinator != null && tx.hasGuards() ? beginValidation(coordinator, session) : null;
+        boolean writes = tx.stagedWriteCount() > 0 || tx.stagedDeleteCount() > 0 || session.catalogChanged();
+        WriteGate.Held order = coordinator == null && writes && session.namespace() != null
+            && session.database() != null
+            ? writeGate.database(session.namespace() + '\u0000' + session.database()) : writeGate.none();
         Transaction.Held guards;
         try {
             guards = tx.enterGuards();
         } catch (VersionConflictException changed) {
+            order.close();
             cancelSession(session); // a transação pode ter definido partições: o catálogo volta junto
             throw changed;
+        } catch (RuntimeException | Error e) {
+            order.close();
+            throw e;
         }
-        boolean writes = tx.stagedWriteCount() > 0 || tx.stagedDeleteCount() > 0 || session.catalogChanged();
-        try (guards; var writing = writes ? QueryContext.committing() : null) {
+        try (order; guards; var writing = writes ? QueryContext.committing() : null) {
             commitGuarded(session, tx, validated);
             if (writing != null) {
                 writing.done();

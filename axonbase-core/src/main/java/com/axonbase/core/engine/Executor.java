@@ -716,6 +716,13 @@ public final class Executor {
     }
 
     private AxonValue runStatement(Statement s) {
+        // a trava cobre a leitura e também a gravação do lote, que só acontece no fim do statement
+        try (var order = writeGate(s)) {
+            return runBuffered(s);
+        }
+    }
+
+    private AxonValue runBuffered(Statement s) {
         checkReturn(s);
         Transaction open = session.tx();
         boolean inTransaction = open != null && open.isOpen();
@@ -774,6 +781,106 @@ public final class Executor {
         requireReadingOnly(s);
         authorize(s);
         requireWritableIfNeeded(s);
+        return dispatch(s);
+    }
+
+    /**
+     * A trava que a sentença precisa antes de ler o que vai alterar. Numa transação explícita não há nenhuma aqui:
+     * quem ordena é o COMMIT. Quem só lê não entra na fila: não grava, e não pode segurar quem grava.
+     */
+    private WriteGate.Held writeGate(Statement statement) {
+        if (!ds.ordersWrites(session) || session.readOnly() || !(writes(statement)
+            || statement instanceof Statement.IfElse) || ds.findDatabase(session.namespace(), session.database())
+            == null) {
+            return ds.writeGate().none();
+        }
+        // o que grava por dentro pode alcançar qualquer tabela, e depois da primeira trava não se pede outra
+        if (NestedStatements.any(statement, Executor::writes)) {
+            return ds.writeGate().database(currentDatabase());
+        }
+        return switch (statement) {
+            case Statement.Update u -> gateFor(u.target(), statement);
+            case Statement.Delete d -> gateFor(d.target(), statement);
+            case Statement.Create c -> gateForInsert(writtenTable(c.target()));
+            case Statement.Insert i -> gateForInsert(i.table());
+            // um IF sem escrita nenhuma não ordena nada
+            case Statement.IfElse ignored -> ds.writeGate().none();
+            // podem gravar em qualquer tabela
+            default -> ds.writeGate().database(currentDatabase());
+        };
+    }
+
+    private static boolean writes(Statement statement) {
+        return statement instanceof Statement.Create || statement instanceof Statement.Insert
+            || statement instanceof Statement.Update || statement instanceof Statement.Delete
+            || statement instanceof Statement.Relate || statement instanceof Statement.Unrelate
+            || statement instanceof Statement.CallProgram;
+    }
+
+    private String currentDatabase() {
+        return session.namespace() + '\u0000' + session.database();
+    }
+
+    /** O nome da tabela de um alvo, ou {@code null} quando só a execução vai dizer. */
+    private static String writtenTable(Expr target) {
+        if (target instanceof Expr.Ident ident) {
+            return ident.name();
+        }
+        return target instanceof Expr.RecordId rid && rid.table() instanceof Expr.Ident table ? table.name() : null;
+    }
+
+    /** A definição da tabela, sem criar nem exigir o banco de dados: quem roda o statement é que reclama. */
+    private Catalog.TableDef definition(String table) {
+        Database database = table == null ? null : ds.findDatabase(session.namespace(), session.database());
+        return database == null ? null : database.catalog().table(table);
+    }
+
+    private WriteGate.Held gateFor(Expr target, Statement statement) {
+        Expr.Qualified qualified = target instanceof Expr.Qualified q ? q
+            : target instanceof Expr.RecordId r && r.table() instanceof Expr.Qualified q ? q : null;
+        String table = writtenTable(target);
+        if (qualified != null) {
+            if (qualified.link().equals(session.namespace())) {
+                // namespace.tabela é a tabela deste banco de dados, e entra na mesma fila que o nome sozinho
+                table = qualified.table();
+            } else {
+                // pela ligação quem ordena é o servidor de lá, e segurar a trava daqui poderia esperar por ele mesmo
+                return ds.databaseLink(session.namespace(), qualified.link()) != null
+                    ? ds.writeGate().none()
+                    : ds.writeGate().database(session.namespace() + '\u0000' + qualified.link());
+            }
+        }
+        Catalog.TableDef def = definition(table);
+        // sem a definição não há como saber o que a tabela exige, nem vale criar uma trava para um nome qualquer
+        if (def == null || !def.events().isEmpty()) {
+            return ds.writeGate().database(currentDatabase());
+        }
+        // um registro só pode ir sozinho quando nada compara um registro com os outros
+        if (target instanceof Expr.RecordId rid && def.indexes().isEmpty()
+            && def.fields().values().stream().noneMatch(Catalog.FieldDef::primaryKey)
+            && !NestedStatements.any(statement, nested -> true)) {
+            return ds.writeGate().record(currentDatabase(), table, table + ':' + recordKey(rid.key()));
+        }
+        return ds.writeGate().table(currentDatabase(), table);
+    }
+
+    /** A inclusão já confere o identificador sozinha: só precisa esperar quando há evento ou unicidade. */
+    private WriteGate.Held gateForInsert(String table) {
+        if (table == null) {
+            return ds.writeGate().none();
+        }
+        Catalog.TableDef def = definition(table);
+        if (def == null) {
+            return ds.writeGate().none();
+        }
+        if (!def.events().isEmpty()) {
+            return ds.writeGate().database(currentDatabase());
+        }
+        return def.indexes().isEmpty() && def.fields().isEmpty()
+            ? ds.writeGate().none() : ds.writeGate().insert(currentDatabase(), table);
+    }
+
+    private AxonValue dispatch(Statement s) {
         return switch (s) {
             case Statement.Use u -> runUse(u);
             case Statement.Let l -> runLet(l);
