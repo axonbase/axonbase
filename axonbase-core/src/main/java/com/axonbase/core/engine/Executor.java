@@ -6875,6 +6875,7 @@ return score;
             try {
                 // Participant cancellation owns its local steps. Mirror them first as
                 // reporting-only records so the orchestrator never compensates them again.
+                boolean done = false;
                 if (show != null) {
                     List<AxonValue> transaction = linkClient.query(link, show);
                     if (!transaction.isEmpty() && transaction.get(0).isObject()) {
@@ -6882,13 +6883,39 @@ return score;
                         if (steps != null && steps.isArray()) {
                             sagaLedger.reportParticipantSteps(correlationId, linkNamespace, linkName, steps.asArray());
                         }
+                        done = alreadyDone(action, sagaName, transaction.get(0).asObject().get("saga"));
                     }
                 }
-                linkClient.query(link, statement);
+                if (!done) {
+                    linkClient.query(link, statement);
+                }
             } catch (RuntimeException e) {
                 throw errorStmt(Messages.get("stmt_saga_participant_failed", linkName, action, e.getMessage()));
             }
         }
+    }
+
+    /**
+     * O participante já está onde o comando o levaria? Sem isso, repetir um CANCEL ou COMMIT interrompido
+     * pararia em quem já o concluiu, e a SAGA ficaria em RUNNING para sempre.
+     *
+     * <p>Participante sem registro da correlação nunca recebeu o BEGIN: não há o que cancelar nele, mas há o
+     * que confirmar, e por isso o COMMIT continua recusado.
+     */
+    private static boolean alreadyDone(String action, String sagaName, AxonValue saga) {
+        if (saga == null) {
+            return false;
+        }
+        if (!saga.isObject()) {
+            return "CANCEL".equals(action);
+        }
+        AxonValue name = saga.asObject().get("name");
+        AxonValue status = saga.asObject().get("status");
+        if (name == null || !name.isString() || !name.asString().equals(sagaName)
+            || status == null || !status.isString()) {
+            return false;
+        }
+        return status.asString().equals("CANCEL".equals(action) ? "FAILED" : "COMMITTED");
     }
 
     private static Statement sagaCommand(String action, String name, String correlationId) {
