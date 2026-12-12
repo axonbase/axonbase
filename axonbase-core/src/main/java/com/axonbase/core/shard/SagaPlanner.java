@@ -52,6 +52,13 @@ final class SagaPlanner {
             GatewayRules.requireNoMigration(map);
         }
         GatewaySession.Saga saga = new GatewaySession.Saga(name, correlationId);
+        // não se desfaz o que um shard já confirmou, nem se confirma o que outro já começou a desfazer: sairia uma
+        // transação metade de cada jeito, informada como sucesso
+        List<String> opposite = cancel ? inState(map, session, saga, "COMMITTED")
+            : inState(map, session, saga, COMPENSATING, "FAILED");
+        if (!opposite.isEmpty()) {
+            throw ShardException.refused("saga_inactive", correlationId);
+        }
         // o CANCEL também retoma o shard que parou no meio da compensação
         List<String> open = new ArrayList<>(cancel ? inState(map, session, saga, RUNNING, COMPENSATING)
             : running(map, session, saga));

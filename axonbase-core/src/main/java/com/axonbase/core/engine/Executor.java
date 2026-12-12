@@ -6861,12 +6861,12 @@ return score;
             return;
         }
         // CANCEL e COMMIT alcançam quem estava na definição quando a transação abriu, ainda que ela tenha mudado
-        Map<String, AxonValue> record = "BEGIN".equals(action) ? null : sagaLedger.transaction(correlationId);
-        List<String> saved = names(record, "links");
+        Map<String, AxonValue> record = sagaLedger.transaction(correlationId);
+        List<String> saved = "BEGIN".equals(action) ? null : names(record, "links");
         List<String> links = new ArrayList<>(saved == null ? definition.links() : saved);
         // transações abertas antes de 1.1.3 não têm a lista: nelas, todos são tidos como avisados
         List<String> begun = names(record, "begun");
-        List<String> acknowledged = new ArrayList<>();
+        List<String> acknowledged = new ArrayList<>(begun == null ? List.of() : begun);
         if (reverse) {
             java.util.Collections.reverse(links);
         }
@@ -6897,7 +6897,9 @@ return score;
                     linkClient.query(link, statement);
                 }
                 if ("BEGIN".equals(action)) {
-                    acknowledged.add(linkName);
+                    if (!acknowledged.contains(linkName)) {
+                        acknowledged.add(linkName);
+                    }
                     sagaLedger.recordBegun(correlationId, acknowledged);
                 }
             } catch (RuntimeException e) {

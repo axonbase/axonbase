@@ -154,6 +154,18 @@ class SagaRetryTest {
         assertEquals("RUNNING", sagaStatus("c9"));
     }
 
+    @Test
+    void beginRepetidoNaoEsqueceQuemJaTinhaSidoAvisado() {
+        run("BEGIN SAGA pedido WITH CORRELATION 'c10'");
+        participants.values().forEach(p -> p.write("c10"));
+        run("ALTER SAGA pedido WITH DATABASES 'payments'");
+        run("BEGIN SAGA pedido WITH CORRELATION 'c10'");
+
+        run("CANCEL SAGA pedido WITH CORRELATION 'c10'");
+
+        participants.values().forEach(p -> assertEquals(0, p.rows(), p.name));
+    }
+
     private void point(String link, Participant participant) {
         run("ALTER DATABASE LINK \"" + link + "\" CONNECT BY \"" + participant.url()
             + "\" WITH ns=\"test\" db=\"" + link + "\" user=\"\" password=\"\"");

@@ -79,13 +79,19 @@ public class SagaLedger {
      */
     public void beginSaga(String sagaResource, String correlationId, List<String> links, String linkNamespace,
                           String openDatabase) {
-        String participants = Render.value(
-            AxonValue.array(links.stream().map(AxonValue::str).toList()));
+        // um BEGIN repetido numa transação aberta soma participantes: quem já foi avisado continua na lista
+        Map<String, AxonValue> open = transaction(correlationId);
+        boolean reopened = open != null && "RUNNING".equals(strField(open, "status"))
+            && sagaResource.equals(strField(open, "name"));
+        List<String> all = new ArrayList<>(reopened ? strings(open, "links") : List.of());
+        links.stream().filter(link -> !all.contains(link)).forEach(all::add);
+        List<String> begun = reopened ? strings(open, open.containsKey("begun") ? "begun" : "links") : List.of();
+        String participants = list(all);
         ds.execute("UPSERT " + ledgerRecord(correlationId)
             + " CONTENT {name: \"" + esc(sagaResource)
             + "\", correlation_id: \"" + esc(correlationId)
             + "\", links: " + participants
-            + ", begun: []"
+            + ", begun: " + list(begun)
             + ", link_namespace: \"" + esc(linkNamespace)
             + "\", open_database: \"" + esc(openDatabase)
             + "\", status: \"RUNNING\", created_at: time::now()}", sagaSession(), null);
@@ -93,8 +99,19 @@ public class SagaLedger {
 
     /** Anota os participantes que confirmaram o BEGIN: só deles se espera que conheçam a correlação. */
     void recordBegun(String correlationId, List<String> links) {
-        String begun = Render.value(AxonValue.array(links.stream().map(AxonValue::str).toList()));
-        ds.execute("UPDATE " + ledgerRecord(correlationId) + " SET begun = " + begun, sagaSession(), null);
+        ds.execute("UPDATE " + ledgerRecord(correlationId) + " SET begun = " + list(links), sagaSession(), null);
+    }
+
+    private static String list(List<String> names) {
+        return Render.value(AxonValue.array(names.stream().map(AxonValue::str).toList()));
+    }
+
+    private static List<String> strings(Map<String, AxonValue> record, String field) {
+        AxonValue value = record.get(field);
+        if (value == null || !value.isArray()) {
+            return List.of();
+        }
+        return value.asArray().stream().filter(AxonValue::isString).map(AxonValue::asString).toList();
     }
 
     /** O registro da transação no ledger, ou {@code null} quando não há nenhuma com essa correlação. */
