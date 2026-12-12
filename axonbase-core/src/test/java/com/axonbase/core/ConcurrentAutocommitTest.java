@@ -72,6 +72,64 @@ class ConcurrentAutocommitTest {
         assertEquals(10, number(ds, "SELECT VALUE saldo FROM conta:a"));
     }
 
+    @Test
+    void criacoesSimultaneasDoMesmoIdentificadorDeixamUma() throws Exception {
+        for (int round = 0; round < 20; round++) {
+            Datastore ds = new Datastore(new MemoryBackend());
+            run(ds, "CREATE pessoa:x SET nome = 'base'");
+
+            long created = together(50, () -> attempt(ds, "CREATE pessoa:ana SET nome = 'Ana'"))
+                .stream().filter(AxonValue::asBool).count();
+
+            assertEquals(1, created, "rodada " + round);
+        }
+    }
+
+    @Test
+    void criacoesSimultaneasRespeitamOIndiceUnico() throws Exception {
+        for (int round = 0; round < 20; round++) {
+            Datastore ds = new Datastore(new MemoryBackend());
+            run(ds, "DEFINE TABLE conta");
+            run(ds, "DEFINE INDEX email ON TABLE conta COLUMNS email UNIQUE");
+
+            together(50, () -> attempt(ds, "CREATE conta SET email = 'a@b.com'"));
+
+            assertEquals(1, run(ds, "SELECT * FROM conta").asArray().size(), "rodada " + round);
+        }
+    }
+
+    @Test
+    void upsertsSimultaneosNaoPerdemGravacoes() throws Exception {
+        Datastore ds = new Datastore(new MemoryBackend());
+        run(ds, "CREATE contador:a SET n = 0");
+
+        together(200, () -> run(ds, "UPSERT contador:a SET n = n + 1"));
+
+        assertEquals(200, number(ds, "SELECT VALUE n FROM contador:a"));
+    }
+
+    @Test
+    void repeticoesDentroDeUmaSagaCompensamAteOValorInicial() throws Exception {
+        Datastore ds = new Datastore(new MemoryBackend());
+        run(ds, "CREATE contador:a SET n = 0");
+        run(ds, "BEGIN SAGA lote WITH CORRELATION 'c1'");
+
+        together(100, () -> run(ds, "JOIN SAGA lote WITH CORRELATION 'c1'; UPDATE contador:a SET n = n + 1"));
+        assertEquals(100, number(ds, "SELECT VALUE n FROM contador:a"));
+        run(ds, "CANCEL SAGA lote WITH CORRELATION 'c1'");
+
+        assertEquals(0, number(ds, "SELECT VALUE n FROM contador:a"));
+    }
+
+    private static AxonValue attempt(Datastore ds, String statement) {
+        try {
+            run(ds, statement);
+            return AxonValue.bool(true);
+        } catch (RuntimeException refused) {
+            return AxonValue.bool(false);
+        }
+    }
+
     private void incrementos(Datastore ds) throws Exception {
         run(ds, "CREATE contador:a SET n = 0");
 

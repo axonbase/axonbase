@@ -145,12 +145,11 @@ public final class Executor {
 
     /**
      * Sentenças que leem para então gravar: fora de uma transação, outra escrita entraria no meio e uma das duas
-     * sumiria. Definições ficam de fora, porque têm controle próprio.
+     * sumiria. CREATE e INSERT ficam de fora porque já conferem o identificador e o índice único sob a própria trava,
+     * e as definições têm controle próprio.
      */
     private static boolean writesData(Statement statement) {
-        return statement instanceof Statement.Create
-            || statement instanceof Statement.Insert
-            || statement instanceof Statement.Update
+        return statement instanceof Statement.Update
             || statement instanceof Statement.Delete
             || statement instanceof Statement.Relate
             || statement instanceof Statement.Unrelate
