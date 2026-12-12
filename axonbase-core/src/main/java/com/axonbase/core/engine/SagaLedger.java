@@ -44,6 +44,7 @@ public class SagaLedger {
         ds.execute("DEFINE FIELD status ON TABLE saga TYPE string;", sagaSession(), null);
         ds.execute("DEFINE FIELD created_at ON TABLE saga TYPE datetime;", sagaSession(), null);
         ds.execute("DEFINE FIELD links ON TABLE saga TYPE array;", sagaSession(), null);
+        ds.execute("DEFINE FIELD begun ON TABLE saga TYPE array;", sagaSession(), null);
         ds.execute("DEFINE FIELD link_namespace ON TABLE saga TYPE string;", sagaSession(), null);
         ds.execute("DEFINE FIELD open_database ON TABLE saga TYPE string;", sagaSession(), null);
         ds.execute("DEFINE INDEX saga_corr ON TABLE saga COLUMNS correlation_id UNIQUE;", sagaSession(), null);
@@ -84,9 +85,16 @@ public class SagaLedger {
             + " CONTENT {name: \"" + esc(sagaResource)
             + "\", correlation_id: \"" + esc(correlationId)
             + "\", links: " + participants
+            + ", begun: []"
             + ", link_namespace: \"" + esc(linkNamespace)
             + "\", open_database: \"" + esc(openDatabase)
             + "\", status: \"RUNNING\", created_at: time::now()}", sagaSession(), null);
+    }
+
+    /** Anota os participantes que confirmaram o BEGIN: só deles se espera que conheçam a correlação. */
+    void recordBegun(String correlationId, List<String> links) {
+        String begun = Render.value(AxonValue.array(links.stream().map(AxonValue::str).toList()));
+        ds.execute("UPDATE " + ledgerRecord(correlationId) + " SET begun = " + begun, sagaSession(), null);
     }
 
     /** O registro da transação no ledger, ou {@code null} quando não há nenhuma com essa correlação. */

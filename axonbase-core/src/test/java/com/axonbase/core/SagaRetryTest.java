@@ -108,6 +108,57 @@ class SagaRetryTest {
         assertEquals("RUNNING", sagaStatus("c5"));
     }
 
+    @Test
+    void cancelNaoDaSucessoSeALigacaoPassouAApontarParaOutroServidor() throws IOException {
+        run("BEGIN SAGA pedido WITH CORRELATION 'c6'");
+        participant("payments").write("c6");
+        Participant empty = new Participant("payments");
+        participants.put("vazio", empty);
+        point("payments", empty);
+
+        assertThrows(RuntimeException.class, () -> run("CANCEL SAGA pedido WITH CORRELATION 'c6'"));
+        assertEquals("RUNNING", sagaStatus("c6"));
+    }
+
+    @Test
+    void cancelAlcancaOsParticipantesDoBeginMesmoComADefinicaoAlterada() {
+        run("BEGIN SAGA pedido WITH CORRELATION 'c7'");
+        participants.values().forEach(p -> p.write("c7"));
+        run("ALTER SAGA pedido WITH DATABASES 'payments'");
+
+        run("CANCEL SAGA pedido WITH CORRELATION 'c7'");
+
+        participants.values().forEach(p -> assertEquals(0, p.rows(), p.name));
+    }
+
+    @Test
+    void cancelNaoIgnoraPassoPendenteDeUmParticipanteEncerrado() {
+        run("BEGIN SAGA pedido WITH CORRELATION 'c8'");
+        participant("payments").write("c8");
+        participant("payments").run("CANCEL SAGA pedido WITH CORRELATION 'c8'");
+        participant("payments").system("UPDATE saga_step SET status = 'PREPARED'");
+
+        assertThrows(RuntimeException.class, () -> run("CANCEL SAGA pedido WITH CORRELATION 'c8'"));
+        assertEquals("RUNNING", sagaStatus("c8"));
+    }
+
+    @Test
+    void commitNaoAproveitaAConfirmacaoDeUmaExecucaoAnteriorDaMesmaCorrelacao() {
+        run("BEGIN SAGA pedido WITH CORRELATION 'c9'");
+        run("COMMIT SAGA pedido WITH CORRELATION 'c9'");
+        participant("payments").down = true;
+        assertThrows(RuntimeException.class, () -> run("BEGIN SAGA pedido WITH CORRELATION 'c9'"));
+        participant("payments").down = false;
+
+        assertThrows(RuntimeException.class, () -> run("COMMIT SAGA pedido WITH CORRELATION 'c9'"));
+        assertEquals("RUNNING", sagaStatus("c9"));
+    }
+
+    private void point(String link, Participant participant) {
+        run("ALTER DATABASE LINK \"" + link + "\" CONNECT BY \"" + participant.url()
+            + "\" WITH ns=\"test\" db=\"" + link + "\" user=\"\" password=\"\"");
+    }
+
     private static Session scope(String ns, String db) {
         Session session = Session.create();
         session.namespace(ns);
@@ -155,6 +206,10 @@ class SagaRetryTest {
             Session session = scope("test", name);
             datastore.execute("JOIN SAGA pedido WITH CORRELATION '" + correlationId + "'", session, null);
             datastore.execute("CREATE item:" + correlationId + " SET v = 1", session, null);
+        }
+
+        private void system(String statement) {
+            datastore.execute(statement, scope("system", "saga"), null);
         }
 
         private int rows() {

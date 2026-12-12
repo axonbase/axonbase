@@ -141,6 +141,39 @@ class ShardGatewayRulesTest {
     }
 
     @Test
+    void sagaConfirmadaEmPartesNaoApareceComoConcluida() {
+        try (GatewayFixture fixture = orders()) {
+            fixture.sql("BEGIN SAGA s WITH CORRELATION 'p'; CREATE pedido SET cliente = '" + fixture.keyOn(0)
+                + "'; CREATE pedido SET cliente = '" + fixture.keyOn(1) + "'");
+            try (ShardGateway gateway = broken(fixture, "s1", request -> request.sql().startsWith("COMMIT"))) {
+                assertThrows(ShardException.class, () -> gateway.execute(
+                    new GatewaySession("n", "d"), "COMMIT SAGA s WITH CORRELATION 'p'", null));
+            }
+
+            AxonValue shown = fixture.sql("SHOW SAGA TRANSACTION s 'p'");
+
+            assertEquals("RUNNING", shown.asObject().get("saga").asObject().get("status").asString());
+        }
+    }
+
+    @Test
+    void cancelRepetidoTerminaOShardQueParouNaCompensacao() {
+        try (GatewayFixture fixture = orders()) {
+            fixture.sql("BEGIN SAGA s WITH CORRELATION 'k'; CREATE pedido SET cliente = '" + fixture.keyOn(0)
+                + "'; CREATE pedido SET cliente = '" + fixture.keyOn(1) + "'");
+            com.axonbase.core.Session ledger = com.axonbase.core.Session.create();
+            ledger.namespace("system");
+            ledger.database("saga");
+            fixture.shards.get(1).execute("UPDATE saga SET status = 'COMPENSATING'", ledger, null);
+
+            fixture.sql("CANCEL SAGA s WITH CORRELATION 'k'");
+
+            assertEquals(0, fixture.count(0, "pedido"));
+            assertEquals(0, fixture.count(1, "pedido"));
+        }
+    }
+
+    @Test
     void sessaoGuardaBancoEVariaveis() {
         try (GatewayFixture fixture = orders()) {
             fixture.sql("USE n d; LET $c = 'ana'; CREATE pedido SET cliente = $c");

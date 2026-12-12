@@ -6860,7 +6860,13 @@ return score;
         if (definition == null) {
             return;
         }
-        List<String> links = new ArrayList<>(definition.links());
+        // CANCEL e COMMIT alcançam quem estava na definição quando a transação abriu, ainda que ela tenha mudado
+        Map<String, AxonValue> record = "BEGIN".equals(action) ? null : sagaLedger.transaction(correlationId);
+        List<String> saved = names(record, "links");
+        List<String> links = new ArrayList<>(saved == null ? definition.links() : saved);
+        // transações abertas antes de 1.1.3 não têm a lista: nelas, todos são tidos como avisados
+        List<String> begun = names(record, "begun");
+        List<String> acknowledged = new ArrayList<>();
         if (reverse) {
             java.util.Collections.reverse(links);
         }
@@ -6883,11 +6889,16 @@ return score;
                         if (steps != null && steps.isArray()) {
                             sagaLedger.reportParticipantSteps(correlationId, linkNamespace, linkName, steps.asArray());
                         }
-                        done = alreadyDone(action, sagaName, transaction.get(0).asObject().get("saga"));
+                        done = alreadyDone(action, sagaName, transaction.get(0).asObject(),
+                            begun == null || begun.contains(linkName));
                     }
                 }
                 if (!done) {
                     linkClient.query(link, statement);
+                }
+                if ("BEGIN".equals(action)) {
+                    acknowledged.add(linkName);
+                    sagaLedger.recordBegun(correlationId, acknowledged);
                 }
             } catch (RuntimeException e) {
                 throw errorStmt(Messages.get("stmt_saga_participant_failed", linkName, action, e.getMessage()));
@@ -6897,17 +6908,22 @@ return score;
 
     /**
      * O participante já está onde o comando o levaria? Sem isso, repetir um CANCEL ou COMMIT interrompido
-     * pararia em quem já o concluiu, e a SAGA ficaria em RUNNING para sempre.
+     * pararia em quem já o concluiu, e a SAGA ficaria em RUNNING para sempre. Na dúvida a resposta é não: o
+     * comando segue para o participante, e a recusa dele mantém a transação à vista.
      *
-     * <p>Participante sem registro da correlação nunca recebeu o BEGIN: não há o que cancelar nele, mas há o
-     * que confirmar, e por isso o COMMIT continua recusado.
+     * @param shown a resposta do SHOW SAGA TRANSACTION do participante
+     * @param acknowledged se ele confirmou o BEGIN desta transação. Quem não confirmou e não tem registro não
+     *     recebeu nada a cancelar; um registro que ele tenha pode ser de uma execução anterior da correlação
      */
-    private static boolean alreadyDone(String action, String sagaName, AxonValue saga) {
-        if (saga == null) {
+    private static boolean alreadyDone(String action, String sagaName, Map<String, AxonValue> shown,
+                                       boolean acknowledged) {
+        boolean cancel = "CANCEL".equals(action);
+        AxonValue saga = shown.get("saga");
+        if (saga == null || cancel && hasPendingStep(shown.get("steps"))) {
             return false;
         }
         if (!saga.isObject()) {
-            return "CANCEL".equals(action);
+            return cancel && !acknowledged;
         }
         AxonValue name = saga.asObject().get("name");
         AxonValue status = saga.asObject().get("status");
@@ -6915,7 +6931,36 @@ return score;
             || status == null || !status.isString()) {
             return false;
         }
-        return status.asString().equals("CANCEL".equals(action) ? "FAILED" : "COMMITTED");
+        // um FAILED antigo não deixou nada a fazer; um COMMITTED antigo não confirma o que está aberto agora
+        return cancel ? status.asString().equals("FAILED")
+            : acknowledged && status.asString().equals("COMMITTED");
+    }
+
+    /** Passo local ainda não compensado, ou um SHOW sem a lista de passos, que não permite afirmar nada. */
+    private static boolean hasPendingStep(AxonValue steps) {
+        if (steps == null || !steps.isArray()) {
+            return true;
+        }
+        for (AxonValue step : steps.asArray()) {
+            if (step.isObject() && "local".equals(text(step, "link_name")) && "PREPARED".equals(text(step, "status"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String text(AxonValue object, String field) {
+        AxonValue value = object.asObject().get(field);
+        return value != null && value.isString() ? value.asString() : "";
+    }
+
+    /** A lista de nomes de um campo do ledger, ou {@code null} quando o registro não o tem. */
+    private static List<String> names(Map<String, AxonValue> record, String field) {
+        AxonValue value = record == null ? null : record.get(field);
+        if (value == null || !value.isArray()) {
+            return null;
+        }
+        return value.asArray().stream().filter(AxonValue::isString).map(AxonValue::asString).toList();
     }
 
     private static Statement sagaCommand(String action, String name, String correlationId) {
