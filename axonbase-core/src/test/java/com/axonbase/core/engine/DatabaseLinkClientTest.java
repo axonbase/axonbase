@@ -24,6 +24,8 @@ class DatabaseLinkClientTest {
                 AxonValue credentials = AxonJson.decode(read(exchange).getBytes(StandardCharsets.UTF_8));
                 assertEquals("remote", credentials.asObject().get("user").asString());
                 assertEquals("secret", credentials.asObject().get("pass").asString());
+                assertEquals("ns", credentials.asObject().get("ns").asString());
+                assertEquals("db", credentials.asObject().get("db").asString());
                 respond(exchange, "{\"token\":\"remote-token\"}");
                 return;
             }
