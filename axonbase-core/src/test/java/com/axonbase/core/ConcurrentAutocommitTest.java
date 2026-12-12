@@ -15,8 +15,11 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @DisplayName("Comandos avulsos concorrentes em um único servidor não perdem gravações")
@@ -121,6 +124,78 @@ class ConcurrentAutocommitTest {
         assertEquals(0, number(ds, "SELECT VALUE n FROM contador:a"));
     }
 
+    @Test
+    void erroGraveNumComandoNaoDeixaTransacaoAbertaNaSessao() {
+        Datastore ds = new Datastore(new MemoryBackend());
+        run(ds, "CREATE item:a SET n = 0");
+        run(ds, "DEFINE EVENT laco ON TABLE item WHEN true THEN (UPDATE item:a SET n = n + 1)");
+        Session session = session();
+
+        assertThrows(Throwable.class, () -> ds.execute("UPDATE item:a SET n = 1", session, null));
+
+        assertFalse(session.inTransaction());
+    }
+
+    @Test
+    void expurgoEmMassaConcluiComInclusoesContinuas() throws Exception {
+        Datastore ds = new Datastore(new MemoryBackend());
+        for (int i = 0; i < 300; i++) {
+            run(ds, "CREATE registro SET velho = true");
+        }
+        AtomicBoolean stop = new AtomicBoolean();
+        Thread writer = new Thread(() -> {
+            while (!stop.get()) {
+                run(ds, "CREATE registro SET velho = false");
+            }
+        });
+        writer.start();
+        try {
+            run(ds, "DELETE registro WHERE velho = true");
+        } finally {
+            stop.set(true);
+            writer.join();
+        }
+
+        assertEquals(0, run(ds, "SELECT * FROM registro WHERE velho = true").asArray().size());
+    }
+
+    @Test
+    void eventoDeInclusaoQueSomaNaoPerdeContagem() throws Exception {
+        Datastore ds = new Datastore(new MemoryBackend());
+        run(ds, "CREATE contador:a SET n = 0");
+        run(ds, "DEFINE TABLE pedido");
+        run(ds, "DEFINE EVENT soma ON TABLE pedido WHEN true THEN (UPDATE contador:a SET n = n + 1)");
+
+        together(200, () -> run(ds, "CREATE pedido SET v = 1"));
+
+        assertEquals(200, number(ds, "SELECT VALUE n FROM contador:a"));
+    }
+
+    @Test
+    void atualizacoesSimultaneasRespeitamOIndiceUnico() throws Exception {
+        for (int round = 0; round < 20; round++) {
+            Datastore ds = new Datastore(new MemoryBackend());
+            run(ds, "DEFINE TABLE conta");
+            run(ds, "DEFINE INDEX email ON TABLE conta COLUMNS email UNIQUE");
+            for (int i = 0; i < 20; i++) {
+                run(ds, "CREATE conta:" + i + " SET email = 'c" + i + "@b.com'");
+            }
+            AtomicInteger next = new AtomicInteger();
+
+            together(20, () -> attempt(ds, "UPDATE conta:" + next.getAndIncrement() + " SET email = 'x@b.com'"));
+
+            assertEquals(1, run(ds, "SELECT * FROM conta WHERE email = 'x@b.com'").asArray().size(),
+                "rodada " + round);
+        }
+    }
+
+    private static Session session() {
+        Session session = Session.create();
+        session.namespace("t");
+        session.database("d");
+        return session;
+    }
+
     private static AxonValue attempt(Datastore ds, String statement) {
         try {
             run(ds, statement);
@@ -161,9 +236,6 @@ class ConcurrentAutocommitTest {
     }
 
     private static AxonValue run(Datastore ds, String statement) {
-        Session session = Session.create();
-        session.namespace("t");
-        session.database("d");
-        return ds.execute(statement, session, null);
+        return ds.execute(statement, session(), null);
     }
 }
