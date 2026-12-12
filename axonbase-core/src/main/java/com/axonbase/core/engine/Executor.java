@@ -136,9 +136,26 @@ public final class Executor {
                     result = auditResult;
                 }
             }
-            result = runStatement(s);
+            result = writesData(s) && ds.needsOwnTransaction(session)
+                ? ds.standalone(session, () -> runStatement(s))
+                : runStatement(s);
         }
         return result;
+    }
+
+    /**
+     * Sentenças que leem para então gravar: fora de uma transação, outra escrita entraria no meio e uma das duas
+     * sumiria. Definições ficam de fora, porque têm controle próprio.
+     */
+    private static boolean writesData(Statement statement) {
+        return statement instanceof Statement.Create
+            || statement instanceof Statement.Insert
+            || statement instanceof Statement.Update
+            || statement instanceof Statement.Delete
+            || statement instanceof Statement.Relate
+            || statement instanceof Statement.Unrelate
+            || statement instanceof Statement.IfElse
+            || statement instanceof Statement.CallProgram;
     }
 
     private Database db() {

@@ -141,13 +141,33 @@ public class AxonConnection implements Connection, SagaScope {
     @Override
     public void commit() throws SQLException {
         if (!inTransaction) return;
-        try { axon.query("COMMIT"); inTransaction = false; } catch (Exception e) { throw new SQLException(e); }
+        try {
+            axon.query("COMMIT");
+            inTransaction = false;
+        } catch (Exception e) {
+            // a transação recusada continua aberta no servidor: sem o CANCEL a conexão ficaria presa no erro
+            inTransaction = false;
+            try {
+                axon.query("CANCEL");
+            } catch (Exception alreadyClosed) {
+                e.addSuppressed(alreadyClosed);
+            }
+            throw failure(e.getMessage(), e);
+        }
     }
 
     @Override
     public void rollback() throws SQLException {
         if (!inTransaction) return;
         try { axon.query("CANCEL"); inTransaction = false; } catch (Exception e) { throw new SQLException(e); }
+    }
+
+    /** Conflito sai como {@code 40001}, que pools e frameworks reconhecem como "repita a transação". */
+    static SQLException failure(String message, Exception cause) {
+        if (cause instanceof AxonSdkException error && error.code() == AxonSdkException.CONFLICT) {
+            return new SQLTransactionRollbackException(message, "40001", cause);
+        }
+        return new SQLException(message, cause);
     }
 
     /**

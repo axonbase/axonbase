@@ -1239,6 +1239,74 @@ public final class Datastore {
         }
     }
 
+    /** Em um único servidor o comando avulso precisa abrir a própria transação; no cluster ela já vem aberta. */
+    boolean needsOwnTransaction(Session session) {
+        return commitCoordinator == null && !session.inTransaction()
+            && session.namespace() != null && session.database() != null;
+    }
+
+    /** Tentativas otimistas antes de o comando entrar na fila dos disputados. */
+    private static final int OPTIMISTIC_ATTEMPTS = 8;
+
+    /**
+     * Fila de quem perdeu várias vezes seguidas sobre as mesmas chaves: um de cada vez, o que garante que todos
+     * terminam. A espera tem prazo para um comando que provoque outro neste servidor (um evento que chama a própria
+     * API) não travar os dois.
+     */
+    private final java.util.concurrent.locks.ReentrantLock contended =
+        new java.util.concurrent.locks.ReentrantLock(true);
+
+    /**
+     * Executa um comando avulso de um único servidor numa transação própria, refeita quando outro confirma antes
+     * sobre o que ele leu. Quem chama não vê o conflito: o resultado é o de ter rodado sozinho.
+     */
+    <T> T standalone(Session session, java.util.function.Supplier<T> work) {
+        boolean queued = false;
+        try {
+            for (int attempt = 1; ; attempt++) {
+                beginSession(session);
+                long outbound = ExternalCalls.count();
+                try {
+                    T result = work.get();
+                    commitSession(session);
+                    return result;
+                } catch (VersionConflictException conflict) {
+                    if (session.inTransaction()) {
+                        cancelSession(session);
+                    }
+                    // Um comando que chamou para fora não é refeito: a chamada aconteceria de novo.
+                    if (attempt >= AUTOCOMMIT_ATTEMPTS || ExternalCalls.count() != outbound) {
+                        throw conflict;
+                    }
+                    if (attempt >= OPTIMISTIC_ATTEMPTS && !queued) {
+                        queued = enterContendedQueue();
+                    } else {
+                        java.util.concurrent.locks.LockSupport.parkNanos(java.util.concurrent.ThreadLocalRandom
+                            .current().nextLong(100_000L * Math.min(attempt, 10)));
+                    }
+                } catch (RuntimeException e) {
+                    if (session.inTransaction()) {
+                        cancelSession(session);
+                    }
+                    throw e;
+                }
+            }
+        } finally {
+            if (queued) {
+                contended.unlock();
+            }
+        }
+    }
+
+    private boolean enterContendedQueue() {
+        try {
+            return contended.tryLock(1, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     private <T> T autocommitAdmitted(Session session, java.util.function.Supplier<T> work) {
         for (int attempt = 1; ; attempt++) {
             beginSession(session);

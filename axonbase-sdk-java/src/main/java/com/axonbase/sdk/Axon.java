@@ -469,7 +469,9 @@ public final class Axon implements AutoCloseable {
             String msg = err.isObject() && err.asObject().containsKey("message")
                 ? err.asObject().get("message").asString()
                 : err.toString();
-            throw new AxonSdkException(Messages.get("sdk_server_error", msg));
+            AxonValue code = err.isObject() ? err.asObject().get("code") : null;
+            throw new AxonSdkException(Messages.get("sdk_server_error", msg),
+                code != null && code.isNumber() ? (int) code.asLong() : 0);
         }
         return obj.getOrDefault("result", AxonValue.nul());
     }

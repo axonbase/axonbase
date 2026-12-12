@@ -1003,6 +1003,12 @@ public final class RpcDispatcher {
     }
 
     private static int errorCode(RuntimeException error) {
+        // conflito de versão ou leitura fantasma: o cliente precisa reconhecer para repetir a transação
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof com.axonbase.core.storage.VersionConflictException) {
+                return AxonError.txnConflict("").code();
+            }
+        }
         return error instanceof AxonError axonError ? axonError.code() : -32003;
     }
 
