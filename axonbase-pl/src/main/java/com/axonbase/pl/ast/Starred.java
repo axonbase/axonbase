@@ -1,5 +1,6 @@
 package com.axonbase.pl.ast;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.rt.Errors;
 import com.axonbase.pl.rt.Frame;
 
@@ -13,6 +14,6 @@ public final class Starred extends Expr {
 
     @Override
     public Object eval(Frame f) {
-        throw Errors.type("desempacotamento * so e permitido em chamadas, listas, tuplas e conjuntos");
+        throw Errors.type(Messages.pick("desempacotamento * so e permitido em chamadas, listas, tuplas e conjuntos", "* unpacking is only allowed in calls, lists, tuples and sets"));
     }
 }

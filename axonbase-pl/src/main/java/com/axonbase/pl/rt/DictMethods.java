@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -37,7 +38,7 @@ public final class DictMethods {
         for (Object item : Ops.toList(f, src)) {
             List<Object> pair = Ops.toList(f, item);
             if (pair.size() != 2) {
-                throw Errors.value("cada item de update deve ser um par chave/valor");
+                throw Errors.value(Messages.pick("cada item de update deve ser um par chave/valor", "each update item must be a key/value pair"));
             }
             dst.put(pair.get(0), pair.get(1));
         }
@@ -98,7 +99,7 @@ public final class DictMethods {
         });
         def(D, "dict", "popitem", 0, 0, (f, x, a, k) -> {
             if (d(x).isEmpty()) {
-                throw Errors.key("popitem(): dicionario vazio");
+                throw Errors.key(Messages.pick("popitem(): dicionario vazio", "popitem(): dictionary is empty"));
             }
             Object last = null;
             for (Object kk : d(x).keySet()) {
@@ -149,7 +150,7 @@ public final class DictMethods {
         def(S, "set", "pop", 0, 0, (f, x, a, k) -> {
             frozenCheck(x);
             if (s(x).isEmpty()) {
-                throw Errors.key("pop de conjunto vazio");
+                throw Errors.key(Messages.pick("pop de conjunto vazio", "pop from an empty set"));
             }
             Object first = s(x).iterator().next();
             s(x).remove(first);
@@ -243,7 +244,7 @@ public final class DictMethods {
 
     private static void frozenCheck(Object x) {
         if (((PySet) x).frozen) {
-            throw Errors.attr("o objeto 'frozenset' nao pode ser modificado");
+            throw Errors.attr(Messages.pick("o objeto 'frozenset' nao pode ser modificado", "'frozenset' object cannot be modified"));
         }
     }
 

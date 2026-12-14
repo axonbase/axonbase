@@ -1,5 +1,6 @@
 package com.axonbase.pl.ast;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlError;
 import com.axonbase.pl.PlLimitError;
 import com.axonbase.pl.PlRuntimeError;
@@ -117,7 +118,7 @@ public final class TryStmt extends Stmt {
             }
             return false;
         }
-        throw Errors.type("so e possivel capturar classes de excecao em except");
+        throw Errors.type(Messages.pick("so e possivel capturar classes de excecao em except", "only exception classes can be caught by except"));
     }
 
     private int handle(Frame f, Handler h, PlRuntimeError e) {
@@ -146,7 +147,7 @@ public final class TryStmt extends Stmt {
         if (v instanceof PyException e) {
             return e;
         }
-        throw Errors.type("so e possivel levantar classes ou instancias de excecao");
+        throw Errors.type(Messages.pick("so e possivel levantar classes ou instancias de excecao", "only exception classes or instances can be raised"));
     }
 
     /** raise. */
@@ -166,7 +167,7 @@ public final class TryStmt extends Stmt {
             Ctx c = f.ctx;
             if (exc == null) {
                 if (c.handled == null) {
-                    throw Errors.runtime("nao ha excecao ativa para relancar");
+                    throw Errors.runtime(Messages.pick("nao ha excecao ativa para relancar", "there is no active exception to re-raise"));
                 }
                 throw new PlRuntimeError(c.handled);
             }

@@ -1,5 +1,6 @@
 package com.axonbase.pl.ast;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.rt.Builtins;
 import com.axonbase.pl.rt.Cell;
 import com.axonbase.pl.rt.Errors;
@@ -45,7 +46,7 @@ public final class Name extends Expr implements Target {
             case GLOBAL:
                 v = f.globals[slot];
                 if (v == null) {
-                    throw Errors.name("o nome '" + id + "' nao esta definido");
+                    throw Errors.name(Messages.pick("o nome '", "name '") + id + Messages.pick("' nao esta definido", "' is not defined"));
                 }
                 return v;
             default:
@@ -60,12 +61,12 @@ public final class Name extends Expr implements Target {
         if (f.ctx.host != null && f.ctx.host.modulosNativos().contains(id)) {
             return f.ctx.modules.computeIfAbsent("host:" + id, k -> new HostModule(id));
         }
-        throw Errors.name("o nome '" + id + "' nao esta definido");
+        throw Errors.name(Messages.pick("o nome '", "name '") + id + Messages.pick("' nao esta definido", "' is not defined"));
     }
 
     private RuntimeException unbound() {
         return Errors.make(com.axonbase.pl.rt.Types.UNBOUND,
-                "a variavel local '" + id + "' foi usada antes de receber um valor");
+                Messages.pick("a variavel local '", "local variable '") + id + Messages.pick("' foi usada antes de receber um valor", "' was used before being assigned a value"));
     }
 
     @Override
@@ -81,7 +82,7 @@ public final class Name extends Expr implements Target {
                 f.globals[slot] = v;
                 break;
             default:
-                throw Errors.name("nao e possivel atribuir ao nome embutido '" + id + "'");
+                throw Errors.name(Messages.pick("nao e possivel atribuir ao nome embutido '", "cannot assign to the built-in name '") + id + "'");
         }
     }
 
@@ -103,12 +104,12 @@ public final class Name extends Expr implements Target {
                 break;
             case GLOBAL:
                 if (f.globals[slot] == null) {
-                    throw Errors.name("o nome '" + id + "' nao esta definido");
+                    throw Errors.name(Messages.pick("o nome '", "name '") + id + Messages.pick("' nao esta definido", "' is not defined"));
                 }
                 f.globals[slot] = null;
                 break;
             default:
-                throw Errors.name("o nome '" + id + "' nao esta definido");
+                throw Errors.name(Messages.pick("o nome '", "name '") + id + Messages.pick("' nao esta definido", "' is not defined"));
         }
     }
 

@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlLimitError;
 import com.axonbase.pl.PlRuntimeError;
 
@@ -49,7 +50,7 @@ public final class Errors {
     }
 
     public static PlRuntimeError overflow64() {
-        return overflow("o resultado nao cabe em inteiro de 64 bits (limite do AxonPL); use decimal(...) para numeros maiores");
+        return overflow(Messages.pick("o resultado nao cabe em inteiro de 64 bits (limite do AxonPL); use decimal(...) para numeros maiores", "the result does not fit in a 64-bit integer (AxonPL limit); use decimal(...) for larger numbers"));
     }
 
     public static PlLimitError limite(PlLimitError.Tipo t, String msg) {
@@ -58,6 +59,6 @@ public final class Errors {
 
     /** Erro de numero de argumentos. */
     public static PlRuntimeError argc(String fn, int esperado, int recebido) {
-        return type(fn + "() espera " + esperado + " argumento(s), mas recebeu " + recebido);
+        return type(fn + Messages.pick("() espera ", "() expects ") + esperado + Messages.pick(" argumento(s), mas recebeu ", " argument(s), but got ") + recebido);
     }
 }

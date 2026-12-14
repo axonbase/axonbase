@@ -1,5 +1,6 @@
 package com.axonbase.pl;
 
+import com.axonbase.common.Messages;
 import com.axonbase.value.AxonValue;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -35,10 +36,10 @@ public final class PlDebugEval {
      */
     public static AxonValue avaliar(PlFrame frame, String expressao, PlHost host, PlLimits limits) {
         if (expressao == null || expressao.isBlank()) {
-            throw new PlDebugError("expressao vazia");
+            throw new PlDebugError(Messages.pick("expressao vazia", "empty expression"));
         }
         if (expressao.contains("\n") || expressao.contains("\r")) {
-            throw new PlDebugError("a expressao deve ter uma unica linha");
+            throw new PlDebugError(Messages.pick("a expressao deve ter uma unica linha", "the expression must be a single line"));
         }
         Map<String, AxonValue> escopo = new LinkedHashMap<>(frame.globais());
         escopo.putAll(frame.locais());
@@ -55,7 +56,7 @@ public final class PlDebugEval {
         try {
             p = PlCompiler.compile(fonte, "expressao");
         } catch (PlSyntaxError e) {
-            throw new PlDebugError("expressao invalida: " + e.mensagemSimples());
+            throw new PlDebugError(Messages.pick("expressao invalida: ", "invalid expression: ") + e.mensagemSimples());
         }
         PlLimits lim = limits != null ? limits : PlLimits.padrao().maxPassos(100_000).prazoNanos(2_000_000_000L);
         return RT.call(p, "__avaliar__", valores, null, host, lim, null);

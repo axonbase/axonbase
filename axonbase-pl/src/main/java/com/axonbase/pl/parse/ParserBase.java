@@ -1,5 +1,6 @@
 package com.axonbase.pl.parse;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlSyntaxError;
 import com.axonbase.pl.ast.FunctionCode;
 import com.axonbase.pl.ast.Name;
@@ -70,14 +71,14 @@ abstract class ParserBase {
 
     protected final Token expectOp(String s, String ctx) {
         if (!peek().isOp(s)) {
-            throw err(peek(), "esperado '" + s + "'" + (ctx.isEmpty() ? "" : " " + ctx));
+            throw err(peek(), Messages.pick("esperado '", "expected '") + s + "'" + (ctx.isEmpty() ? "" : " " + ctx));
         }
         return next();
     }
 
     protected final Token expectName(String s, String ctx) {
         if (!peek().isName(s)) {
-            throw err(peek(), "esperado '" + s + "'" + (ctx.isEmpty() ? "" : " " + ctx));
+            throw err(peek(), Messages.pick("esperado '", "expected '") + s + "'" + (ctx.isEmpty() ? "" : " " + ctx));
         }
         return next();
     }
@@ -87,13 +88,13 @@ abstract class ParserBase {
     }
 
     protected final PlSyntaxError unsupported(Token t, String what) {
-        return err(t, what + " nao e suportado no AxonPL 1.0");
+        return err(t, what + Messages.pick(" nao e suportado no AxonPL 1.0", " is not supported in AxonPL 1.0"));
     }
 
     protected final String ident(String ctx) {
         Token t = peek();
         if (t.type != T.NAME || RESERVADAS.contains(t.text)) {
-            throw err(t, "esperado um nome (identificador)" + (ctx.isEmpty() ? "" : " " + ctx));
+            throw err(t, Messages.pick("esperado um nome (identificador)", "expected a name (identifier)") + (ctx.isEmpty() ? "" : " " + ctx));
         }
         i++;
         return t.text;

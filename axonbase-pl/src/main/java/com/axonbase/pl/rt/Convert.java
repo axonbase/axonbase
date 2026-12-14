@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import com.axonbase.value.AxonValue;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -127,7 +128,7 @@ public final class Convert {
             Map<String, AxonValue> r = new LinkedHashMap<>();
             for (Map.Entry<Object, Object> e : d.m.entrySet()) {
                 if (!(e.getKey() instanceof String k)) {
-                    throw Errors.type("so dicionarios com chaves texto podem virar objeto: chave do tipo '"
+                    throw Errors.type(Messages.pick("so dicionarios com chaves texto podem virar objeto: chave do tipo '", "only dictionaries with string keys can become an object: key of type '")
                             + Types.nomeDe(e.getKey()) + "'");
                 }
                 r.put(k, paraAxon(e.getValue()));
@@ -159,7 +160,7 @@ public final class Convert {
             }
             return AxonValue.array(res);
         }
-        throw Errors.type("o valor do tipo '" + Types.nomeDe(o) + "' nao pode ser convertido para AxonValue");
+        throw Errors.type(Messages.pick("o valor do tipo '", "value of type '") + Types.nomeDe(o) + Messages.pick("' nao pode ser convertido para AxonValue", "' cannot be converted to AxonValue"));
     }
 
     /** Como paraAxon, mas valores sem equivalente viram texto (para depuracao). */

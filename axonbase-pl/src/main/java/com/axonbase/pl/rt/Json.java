@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -72,7 +73,7 @@ final class Json {
     private static void write(Frame f, StringBuilder sb, Object o, int indent, int level, boolean sort, boolean ascii,
                               String itemSep, String keySep) {
         if (level > 100) {
-            throw Errors.value("estrutura profunda demais para json.dumps");
+            throw Errors.value(Messages.pick("estrutura profunda demais para json.dumps", "structure too deeply nested for json.dumps"));
         }
         if (o instanceof NoneType) {
             sb.append("null");
@@ -115,7 +116,7 @@ final class Json {
                 } else if (k instanceof Long || k instanceof Boolean || k instanceof NoneType || k instanceof Double) {
                     keys.add(k instanceof Boolean b ? (b ? "true" : "false") : k instanceof NoneType ? "null" : Repr.str(k));
                 } else {
-                    throw Errors.type("as chaves de json devem ser texto, numero, bool ou None");
+                    throw Errors.type(Messages.pick("as chaves de json devem ser texto, numero, bool ou None", "JSON keys must be str, number, bool or None"));
                 }
             }
             Integer[] order = new Integer[keys.size()];
@@ -140,7 +141,7 @@ final class Json {
             nl(sb, indent, level);
             sb.append('}');
         } else {
-            throw Errors.type("o objeto do tipo '" + Types.nomeDe(o) + "' nao e serializavel em JSON");
+            throw Errors.type(Messages.pick("o objeto do tipo '", "object of type '") + Types.nomeDe(o) + Messages.pick("' nao e serializavel em JSON", "' is not JSON serializable"));
         }
     }
 
@@ -153,7 +154,7 @@ final class Json {
         }
 
         RuntimeException err(String m) {
-            return Errors.value("JSON invalido: " + m + " (posicao " + p + ")");
+            return Errors.value(Messages.pick("JSON invalido: ", "invalid JSON: ") + m + Messages.pick(" (posicao ", " (position ") + p + ")");
         }
 
         void ws() {
@@ -167,18 +168,18 @@ final class Json {
             Object v = value(0);
             ws();
             if (p < s.length()) {
-                throw err("texto sobrando depois do valor");
+                throw err(Messages.pick("texto sobrando depois do valor", "extra data after the value"));
             }
             return v;
         }
 
         Object value(int depth) {
             if (depth > 200) {
-                throw err("aninhamento profundo demais");
+                throw err(Messages.pick("aninhamento profundo demais", "nesting too deep"));
             }
             ws();
             if (p >= s.length()) {
-                throw err("fim inesperado");
+                throw err(Messages.pick("fim inesperado", "unexpected end"));
             }
             char c = s.charAt(p);
             if (c == '{') {
@@ -192,12 +193,12 @@ final class Json {
                 while (true) {
                     ws();
                     if (p >= s.length() || s.charAt(p) != '"') {
-                        throw err("chave de objeto esperada");
+                        throw err(Messages.pick("chave de objeto esperada", "expected an object key"));
                     }
                     String k = str();
                     ws();
                     if (p >= s.length() || s.charAt(p) != ':') {
-                        throw err("':' esperado");
+                        throw err(Messages.pick("':' esperado", "expected ':'"));
                     }
                     p++;
                     d.m.put(k, value(depth + 1));
@@ -210,7 +211,7 @@ final class Json {
                         p++;
                         return d;
                     }
-                    throw err("',' ou '}' esperado");
+                    throw err(Messages.pick("',' ou '}' esperado", "expected ',' or '}'"));
                 }
             }
             if (c == '[') {
@@ -232,7 +233,7 @@ final class Json {
                         p++;
                         return l;
                     }
-                    throw err("',' ou ']' esperado");
+                    throw err(Messages.pick("',' ou ']' esperado", "expected ',' or ']'"));
                 }
             }
             if (c == '"') {
@@ -289,7 +290,7 @@ final class Json {
             }
             String num = s.substring(st, p);
             if (num.isEmpty() || num.equals("-")) {
-                throw err("valor inesperado");
+                throw err(Messages.pick("valor inesperado", "unexpected value"));
             }
             if (fl) {
                 return Double.parseDouble(num);
@@ -325,18 +326,18 @@ final class Json {
                         case '"' -> sb.append('"');
                         case 'u' -> {
                             if (p + 4 > s.length()) {
-                                throw err("escape unicode incompleto");
+                                throw err(Messages.pick("escape unicode incompleto", "incomplete unicode escape"));
                             }
                             sb.append((char) Integer.parseInt(s.substring(p, p + 4), 16));
                             p += 4;
                         }
-                        default -> throw err("escape invalido");
+                        default -> throw err(Messages.pick("escape invalido", "invalid escape"));
                     }
                 } else {
                     sb.append(c);
                 }
             }
-            throw err("string nao terminada");
+            throw err(Messages.pick("string nao terminada", "unterminated string"));
         }
     }
 

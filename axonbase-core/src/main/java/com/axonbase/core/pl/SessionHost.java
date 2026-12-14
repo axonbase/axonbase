@@ -1,5 +1,6 @@
 package com.axonbase.core.pl;
 
+import com.axonbase.common.Messages;
 import com.axonbase.common.AxonError;
 import com.axonbase.core.Session;
 import com.axonbase.core.engine.Datastore;
@@ -108,7 +109,7 @@ final class SessionHost implements PlHost {
     private PlCallable logFn(String level) {
         return (args, kw) -> {
             if (args.isEmpty()) {
-                throw Errors.type("log." + level.toLowerCase() + "() espera a mensagem");
+                throw Errors.type("log." + level.toLowerCase() + Messages.pick("() espera a mensagem", "() expects the message"));
             }
             service.log(state, level, format(text(args.get(0)), args.subList(1, args.size())));
             return AxonValue.none();
@@ -195,25 +196,25 @@ final class SessionHost implements PlHost {
 
     private AxonValue rid(List<AxonValue> a) {
         if (a.size() != 2 || !a.get(0).isString()) {
-            throw Errors.type("db.rid(tabela, chave) espera o nome da tabela e a chave");
+            throw Errors.type(Messages.pick("db.rid(tabela, chave) espera o nome da tabela e a chave", "db.rid(table, key) expects the table name and the key"));
         }
         return AxonValue.record(a.get(0).asString(), a.get(1));
     }
 
     private AxonValue run(String fn, List<AxonValue> a, Map<String, AxonValue> kw) {
         if (a.isEmpty() || !a.get(0).isString()) {
-            throw Errors.type(fn + "() espera o texto SQL como primeiro argumento");
+            throw Errors.type(fn + Messages.pick("() espera o texto SQL como primeiro argumento", "() expects the SQL text as the first argument"));
         }
         AxonValue params = a.size() > 1 ? a.get(1) : kw.get("params");
         if (params != null && !params.isNull() && !params.isNone() && !params.isObject()) {
-            throw Errors.type(fn + "(): params deve ser um dict {nome: valor}");
+            throw Errors.type(fn + Messages.pick("(): params deve ser um dict {nome: valor}", "(): params must be a dict {name: value}"));
         }
         String sql = a.get(0).asString();
         SqlText.Parsed parsed;
         try {
             parsed = SqlText.parse(sql);
         } catch (RuntimeException e) {
-            throw Errors.value(fn + "(): SQL invalido: " + e.getMessage());
+            throw Errors.value(fn + Messages.pick("(): SQL invalido: ", "(): invalid SQL: ") + e.getMessage());
         }
         guard(fn, parsed);
         service.checkCancelled();
@@ -240,20 +241,20 @@ final class SessionHost implements PlHost {
 
     private void guard(String fn, SqlText.Parsed parsed) {
         if (parsed.forbidden()) {
-            throw Errors.runtime(fn + "(): programas AxonPL nao podem usar " + parsed.forbiddenWhat());
+            throw Errors.runtime(fn + Messages.pick("(): programas AxonPL nao podem usar ", "(): AxonPL programs cannot use ") + parsed.forbiddenWhat());
         }
         if (state.noDdl && parsed.ddl()) {
-            throw Errors.runtime(fn + "(): sentencas de esquema nao sao permitidas numa depuracao sem commit");
+            throw Errors.runtime(fn + Messages.pick("(): sentencas de esquema nao sao permitidas numa depuracao sem commit", "(): schema statements are not allowed in a debug session without commit"));
         }
         if (!state.writable && !parsed.readOnly()) {
-            throw Errors.runtime(fn + "(): a funcao '" + state.def.name() + "' e somente leitura e nao pode "
-                + "escrever; use uma PROCEDURE chamada com CALL");
+            throw Errors.runtime(fn + Messages.pick("(): a funcao '", "(): function '") + state.def.name() + Messages.pick("' e somente leitura e nao pode ", "' is read-only and cannot ")
+                + Messages.pick("escrever; use uma PROCEDURE chamada com CALL", "write; use a PROCEDURE called with CALL"));
         }
         if (parsed.ddl()) {
             AxonValue auth = session.auth();
             if (Authz.authenticated(auth) && !Authz.atLeast(auth, Authz.Role.ADMIN)) {
-                throw Errors.runtime(fn + "(): DEFINE, CREATE TABLE, DROP e outras sentencas de esquema dentro de "
-                    + "funcoes e procedures exigem papel admin");
+                throw Errors.runtime(fn + Messages.pick("(): DEFINE, CREATE TABLE, DROP e outras sentencas de esquema dentro de ", "(): DEFINE, CREATE TABLE, DROP and other schema statements inside ")
+                    + Messages.pick("funcoes e procedures exigem papel admin", "functions and procedures require the admin role"));
             }
         }
     }

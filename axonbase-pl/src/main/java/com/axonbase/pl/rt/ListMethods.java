@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -51,14 +52,14 @@ public final class ListMethods {
         def("pop", 0, 1, (f, x, a, k) -> {
             ArrayList<Object> v = l(x);
             if (v.isEmpty()) {
-                throw Errors.index("pop de lista vazia");
+                throw Errors.index(Messages.pick("pop de lista vazia", "pop from empty list"));
             }
             long i = a.length > 0 ? Ops.index(a[0]) : -1;
             if (i < 0) {
                 i += v.size();
             }
             if (i < 0 || i >= v.size()) {
-                throw Errors.index("indice do pop fora do intervalo");
+                throw Errors.index(Messages.pick("indice do pop fora do intervalo", "pop index out of range"));
             }
             return v.remove((int) i);
         });
@@ -70,7 +71,7 @@ public final class ListMethods {
                     return NoneType.NONE;
                 }
             }
-            throw Errors.value("list.remove(x): x nao esta na lista");
+            throw Errors.value(Messages.pick("list.remove(x): x nao esta na lista", "list.remove(x): x not in list"));
         });
         def("index", 1, 3, (f, x, a, k) -> {
             ArrayList<Object> v = l(x);
@@ -81,7 +82,7 @@ public final class ListMethods {
                     return (long) i;
                 }
             }
-            throw Errors.value("o valor nao esta na lista");
+            throw Errors.value(Messages.pick("o valor nao esta na lista", "value is not in list"));
         });
         def("count", 1, 1, (f, x, a, k) -> {
             long c = 0;
@@ -94,7 +95,7 @@ public final class ListMethods {
         });
         L.put("sort", (f, x, a, kw) -> {
             if (a.length > 0) {
-                throw Errors.type("list.sort() nao aceita argumentos posicionais");
+                throw Errors.type(Messages.pick("list.sort() nao aceita argumentos posicionais", "list.sort() takes no positional arguments"));
             }
             Args.onlyKw("sort", kw, "key", "reverse");
             Object key = Args.kw(kw, "key");
@@ -120,7 +121,7 @@ public final class ListMethods {
                     return (long) i;
                 }
             }
-            throw Errors.value("o valor nao esta na tupla");
+            throw Errors.value(Messages.pick("o valor nao esta na tupla", "value is not in tuple"));
         });
         TUP.put("count", (f, x, a, kw) -> {
             Args.n("tuple.count", a, 1, 1);

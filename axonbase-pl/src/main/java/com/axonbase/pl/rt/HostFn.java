@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlCallable;
 import com.axonbase.pl.PlError;
 import com.axonbase.value.AxonValue;
@@ -47,7 +48,7 @@ public final class HostFn extends PyCallable {
         } catch (PlError e) {
             throw e;
         } catch (RuntimeException e) {
-            throw Errors.runtime("falha na chamada ao host " + modulo + "." + nome + ": " + e.getMessage());
+            throw Errors.runtime(Messages.pick("falha na chamada ao host ", "host call failed: ") + modulo + "." + nome + ": " + e.getMessage());
         }
         return r == null ? NoneType.NONE : Convert.deAxon(r);
     }

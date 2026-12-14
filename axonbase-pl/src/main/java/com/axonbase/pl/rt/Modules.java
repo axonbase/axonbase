@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlProgram;
 import com.axonbase.value.AxonValue;
 import java.math.BigDecimal;
@@ -42,7 +43,7 @@ public final class Modules {
             if (p != null) {
                 Set<String> loading = LOADING.get();
                 if (!loading.add(name)) {
-                    throw Errors.make(Types.IMPORT_ERROR, "import circular detectado envolvendo '" + name + "'");
+                    throw Errors.make(Types.IMPORT_ERROR, Messages.pick("import circular detectado envolvendo '", "circular import detected involving '") + name + "'");
                 }
                 try {
                     ModuleInst mi = ModuleLoader.load(f.ctx, p, f);
@@ -58,7 +59,7 @@ public final class Modules {
                 return new HostModule(name);
             }
         }
-        throw Errors.make(Types.MODULE_NOT_FOUND, "o modulo '" + name + "' nao foi encontrado");
+        throw Errors.make(Types.MODULE_NOT_FOUND, Messages.pick("o modulo '", "module '") + name + Messages.pick("' nao foi encontrado", "' was not found"));
     }
 
     private static void fn(PyModule m, String name, int min, int max, Fn fn) {
@@ -75,10 +76,10 @@ public final class Modules {
 
     private static Object intResult(double v) {
         if (Double.isNaN(v)) {
-            throw Errors.value("nao e possivel converter NaN para inteiro");
+            throw Errors.value(Messages.pick("nao e possivel converter NaN para inteiro", "cannot convert float NaN to integer"));
         }
         if (Double.isInfinite(v)) {
-            throw Errors.overflow("nao e possivel converter infinito para inteiro");
+            throw Errors.overflow(Messages.pick("nao e possivel converter infinito para inteiro", "cannot convert float infinity to integer"));
         }
         if (Math.abs(v) >= 9.2e18) {
             throw Errors.overflow64();
@@ -102,7 +103,7 @@ public final class Modules {
         fn(m, "sqrt", 1, 1, (f, a, k) -> {
             double x = d(a[0]);
             if (x < 0) {
-                throw Errors.value("dominio matematico invalido para sqrt");
+                throw Errors.value(Messages.pick("dominio matematico invalido para sqrt", "math domain error in sqrt"));
             }
             return Math.sqrt(x);
         });
@@ -110,19 +111,19 @@ public final class Modules {
         fn(m, "exp", 1, 1, (f, a, k) -> {
             double r = Math.exp(d(a[0]));
             if (Double.isInfinite(r) && !Double.isInfinite(d(a[0]))) {
-                throw Errors.overflow("resultado numerico fora do intervalo");
+                throw Errors.overflow(Messages.pick("resultado numerico fora do intervalo", "numerical result out of range"));
             }
             return r;
         });
         fn(m, "log", 1, 2, (f, a, k) -> {
             double x = d(a[0]);
             if (x <= 0) {
-                throw Errors.value("dominio matematico invalido para log");
+                throw Errors.value(Messages.pick("dominio matematico invalido para log", "math domain error in log"));
             }
             if (a.length == 2) {
                 double b = d(a[1]);
                 if (b <= 0 || b == 1) {
-                    throw Errors.value("base invalida para log");
+                    throw Errors.value(Messages.pick("base invalida para log", "invalid base for log"));
                 }
                 return Math.log(x) / Math.log(b);
             }
@@ -130,13 +131,13 @@ public final class Modules {
         });
         fn(m, "log10", 1, 1, (f, a, k) -> {
             if (d(a[0]) <= 0) {
-                throw Errors.value("dominio matematico invalido para log10");
+                throw Errors.value(Messages.pick("dominio matematico invalido para log10", "math domain error in log10"));
             }
             return Math.log10(d(a[0]));
         });
         fn(m, "log2", 1, 1, (f, a, k) -> {
             if (d(a[0]) <= 0) {
-                throw Errors.value("dominio matematico invalido para log2");
+                throw Errors.value(Messages.pick("dominio matematico invalido para log2", "math domain error in log2"));
             }
             return Math.log(d(a[0])) / Math.log(2);
         });
@@ -171,7 +172,7 @@ public final class Modules {
         fn(m, "factorial", 1, 1, (f, a, k) -> {
             long n = Ops.asLong(a[0]);
             if (n < 0) {
-                throw Errors.value("factorial() nao aceita valores negativos");
+                throw Errors.value(Messages.pick("factorial() nao aceita valores negativos", "factorial() is not defined for negative values"));
             }
             long r = 1;
             for (long i = 2; i <= n; i++) {
@@ -216,7 +217,7 @@ public final class Modules {
                     try {
                         return LocalDate.parse(t).atStartOfDay().toInstant(ZoneOffset.UTC);
                     } catch (RuntimeException e4) {
-                        throw Errors.value("data/hora invalida: " + Repr.repr(s));
+                        throw Errors.value(Messages.pick("data/hora invalida: ", "invalid date/time: ") + Repr.repr(s));
                     }
                 }
             }
@@ -246,7 +247,7 @@ public final class Modules {
                 case 'Z' -> sb.append("UTC");
                 case 'z' -> sb.append("+0000");
                 case '%' -> sb.append('%');
-                default -> throw Errors.value("diretiva de formato de data desconhecida: %" + e);
+                default -> throw Errors.value(Messages.pick("diretiva de formato de data desconhecida: %", "unknown date format directive: %") + e);
             }
         }
         return sb.toString();
@@ -258,13 +259,13 @@ public final class Modules {
         fn(m, "parse", 1, 1, (f, a, k) -> parseInstant(Args.str(a[0], "time.parse")));
         fn(m, "format", 1, 2, (f, a, k) -> {
             if (!(a[0] instanceof Instant t)) {
-                throw Errors.type("time.format() espera um datetime");
+                throw Errors.type(Messages.pick("time.format() espera um datetime", "time.format() expects a datetime"));
             }
             return a.length == 1 ? t.toString() : strftime(t, Args.str(a[1], "time.format"));
         });
         fn(m, "timestamp", 1, 1, (f, a, k) -> {
             if (!(a[0] instanceof Instant t)) {
-                throw Errors.type("time.timestamp() espera um datetime");
+                throw Errors.type(Messages.pick("time.timestamp() espera um datetime", "time.timestamp() expects a datetime"));
             }
             return t.toEpochMilli() / 1000.0;
         });

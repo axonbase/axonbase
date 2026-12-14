@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.MathContext;
@@ -61,7 +62,7 @@ public final class Fmt {
                 i++;
             }
             if (i == ps) {
-                throw Errors.value("especificacao de formato invalida: faltou a precisao depois do ponto");
+                throw Errors.value(Messages.pick("especificacao de formato invalida: faltou a precisao depois do ponto", "invalid format specifier: missing precision after the dot"));
             }
             prec = Integer.parseInt(spec.substring(ps, i));
         }
@@ -69,10 +70,10 @@ public final class Fmt {
             type = spec.charAt(i++);
         }
         if (i < n) {
-            throw Errors.value("especificacao de formato invalida: '" + spec + "'");
+            throw Errors.value(Messages.pick("especificacao de formato invalida: '", "invalid format specifier: '") + spec + "'");
         }
         if (width > 10_000_000) {
-            throw Errors.value("largura de formato grande demais");
+            throw Errors.value(Messages.pick("largura de formato grande demais", "format width too large"));
         }
         if (zero && align == 0) {
             fill = '0';
@@ -81,7 +82,7 @@ public final class Fmt {
         boolean isNum = v instanceof Long || v instanceof Double || v instanceof Boolean || v instanceof BigDecimal;
         if (v instanceof String || !isNum) {
             if (type != 0 && type != 's') {
-                throw Errors.value("codigo de formato '" + type + "' desconhecido para objeto do tipo '"
+                throw Errors.value(Messages.pick("codigo de formato '", "unknown format code '") + type + Messages.pick("' desconhecido para objeto do tipo '", "' for object of type '")
                         + Types.nomeDe(v) + "'");
             }
             if (!(v instanceof String) && spec.length() > 0 && type == 0 && align == 0 && width < 0 && prec < 0) {
@@ -101,7 +102,7 @@ public final class Fmt {
         boolean intLike = v instanceof Long || v instanceof Boolean;
         if (intLike && (type == 0 || type == 'd' || type == 'n' || type == 'b' || type == 'o' || type == 'x' || type == 'X')) {
             if (prec >= 0) {
-                throw Errors.value("precisao nao permitida para inteiros");
+                throw Errors.value(Messages.pick("precisao nao permitida para inteiros", "precision not allowed for integers"));
             }
             long l = Ops.asLong(v);
             BigInteger bi = BigInteger.valueOf(l).abs();
@@ -141,7 +142,7 @@ public final class Fmt {
             if (type == 'e' || type == 'E') {
                 return format(dec.doubleValue(), spec);
             }
-            throw Errors.value("codigo de formato '" + type + "' desconhecido para Decimal");
+            throw Errors.value(Messages.pick("codigo de formato '", "unknown format code '") + type + Messages.pick("' desconhecido para Decimal", "' for Decimal"));
         }
         double d = intLike ? (double) Ops.asLong(v) : (Double) v;
         if (type == 0 && prec < 0 && group == 0) {
@@ -170,7 +171,7 @@ public final class Fmt {
                     .setScale(prec < 0 ? 6 : prec, RoundingMode.HALF_EVEN).toPlainString() + "%";
             case 'e' -> body = expFormat(ad, prec < 0 ? 6 : prec);
             case 'g', 'n' -> body = genFormat(ad, prec < 0 ? (type == 0 ? 12 : 6) : Math.max(prec, 1), alt, type == 0);
-            default -> throw Errors.value("codigo de formato '" + type + "' desconhecido para float");
+            default -> throw Errors.value(Messages.pick("codigo de formato '", "unknown format code '") + type + Messages.pick("' desconhecido para float", "' for float"));
         }
         if (alt && prec == 0 && (t == 'f' || t == 'e' || t == '%') && body.indexOf('.') < 0) {
             int ep = body.indexOf('e');
@@ -305,7 +306,7 @@ public final class Fmt {
                     j++;
                 }
                 if (depth != 0) {
-                    throw Errors.value("chave '{' sem fechamento na string de formato");
+                    throw Errors.value(Messages.pick("chave '{' sem fechamento na string de formato", "unmatched '{' in the format string"));
                 }
                 String field = tpl.substring(i + 1, j - 1);
                 String spec = "";
@@ -331,13 +332,13 @@ public final class Fmt {
                 rest = field.substring(k);
                 if (head.isEmpty()) {
                     if (auto[0] >= args.length) {
-                        throw Errors.index("faltam argumentos posicionais para a string de formato");
+                        throw Errors.index(Messages.pick("faltam argumentos posicionais para a string de formato", "not enough positional arguments for the format string"));
                     }
                     v = args[auto[0]++];
                 } else if (Character.isDigit(head.charAt(0))) {
                     int ix = Integer.parseInt(head);
                     if (ix >= args.length) {
-                        throw Errors.index("indice " + ix + " fora dos argumentos da string de formato");
+                        throw Errors.index(Messages.pick("indice ", "index ") + ix + Messages.pick(" fora dos argumentos da string de formato", " out of range of the format string arguments"));
                     }
                     v = args[ix];
                 } else {
@@ -377,7 +378,7 @@ public final class Fmt {
                     sb.append('}');
                     i++;
                 } else {
-                    throw Errors.value("'}' solto na string de formato");
+                    throw Errors.value(Messages.pick("'}' solto na string de formato", "single '}' in the format string"));
                 }
             } else {
                 sb.append(c);
@@ -400,7 +401,7 @@ public final class Fmt {
             }
             i++;
             if (i >= n) {
-                throw Errors.value("formato incompleto");
+                throw Errors.value(Messages.pick("formato incompleto", "incomplete format"));
             }
             if (tpl.charAt(i) == '%') {
                 sb.append('%');
@@ -424,11 +425,11 @@ public final class Fmt {
                 prec = "." + tpl.substring(ps, i);
             }
             if (i >= n) {
-                throw Errors.value("formato incompleto");
+                throw Errors.value(Messages.pick("formato incompleto", "incomplete format"));
             }
             char t = tpl.charAt(i);
             if (ai >= args.length) {
-                throw Errors.type("argumentos insuficientes para o formato");
+                throw Errors.type(Messages.pick("argumentos insuficientes para o formato", "not enough arguments for format string"));
             }
             Object v = args[ai++];
             String align = flags.contains("-") ? "<" : ">";
@@ -450,11 +451,11 @@ public final class Fmt {
                 }
                 case 'x', 'X', 'o' -> sb.append(Fmt.format(Ops.asLong(v), (zero.isEmpty() ? align : "") + zero + width + t));
                 case 'c' -> sb.append(v instanceof String s ? s : new String(Character.toChars((int) Ops.asLong(v))));
-                default -> throw Errors.value("caractere de formato '" + t + "' nao suportado");
+                default -> throw Errors.value(Messages.pick("caractere de formato '", "format character '") + t + Messages.pick("' nao suportado", "' is not supported"));
             }
         }
         if (ai < args.length && !(arg instanceof PyDict)) {
-            throw Errors.type("argumentos demais para o formato de string");
+            throw Errors.type(Messages.pick("argumentos demais para o formato de string", "not all arguments converted during string formatting"));
         }
         return sb.toString();
     }

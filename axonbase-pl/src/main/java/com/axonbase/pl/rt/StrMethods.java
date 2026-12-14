@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -117,7 +118,7 @@ public final class StrMethods {
         }
         String sep = Args.str(sepArg, "split");
         if (sep.isEmpty()) {
-            throw Errors.value("separador vazio");
+            throw Errors.value(Messages.pick("separador vazio", "empty separator"));
         }
         if (!right) {
             int i = 0;
@@ -165,14 +166,14 @@ public final class StrMethods {
 
     private static String center(String x, long w, String fill, int mode) {
         if (fill.length() != 1) {
-            throw Errors.type("o caractere de preenchimento deve ter exatamente um caractere");
+            throw Errors.type(Messages.pick("o caractere de preenchimento deve ter exatamente um caractere", "the fill character must be exactly one character long"));
         }
         long pad = w - x.length();
         if (pad <= 0) {
             return x;
         }
         if (w > 100_000_000) {
-            throw Errors.limite(com.axonbase.pl.PlLimitError.Tipo.MEMORIA, "largura grande demais");
+            throw Errors.limite(com.axonbase.pl.PlLimitError.Tipo.MEMORIA, Messages.pick("largura grande demais", "width too large"));
         }
         long left;
         if (mode == 0) {
@@ -248,7 +249,7 @@ public final class StrMethods {
             String sep = s(x);
             for (int i = 0; i < items.size(); i++) {
                 if (!(Links.text(items.get(i)) instanceof String it)) {
-                    throw Errors.type("item " + i + " da sequencia: era esperado str, mas recebeu '"
+                    throw Errors.type("item " + i + Messages.pick(" da sequencia: era esperado str, mas recebeu '", " of the sequence: expected str, but got '")
                             + Types.nomeDe(items.get(i)) + "'");
                 }
                 if (i > 0) {
@@ -328,14 +329,14 @@ public final class StrMethods {
         def("index", 1, 3, (f, x, a, k) -> {
             Object r = T.get("find").call(f, x, a, null);
             if ((Long) r < 0) {
-                throw Errors.value("substring nao encontrada");
+                throw Errors.value(Messages.pick("substring nao encontrada", "substring not found"));
             }
             return r;
         });
         def("rindex", 1, 3, (f, x, a, k) -> {
             Object r = T.get("rfind").call(f, x, a, null);
             if ((Long) r < 0) {
-                throw Errors.value("substring nao encontrada");
+                throw Errors.value(Messages.pick("substring nao encontrada", "substring not found"));
             }
             return r;
         });
@@ -405,7 +406,7 @@ public final class StrMethods {
             String v = s(x);
             String sep = Args.str(a[0], "partition");
             if (sep.isEmpty()) {
-                throw Errors.value("separador vazio");
+                throw Errors.value(Messages.pick("separador vazio", "empty separator"));
             }
             int i = v.indexOf(sep);
             return i < 0 ? new PyTuple(new Object[] {v, "", ""})
@@ -415,7 +416,7 @@ public final class StrMethods {
             String v = s(x);
             String sep = Args.str(a[0], "rpartition");
             if (sep.isEmpty()) {
-                throw Errors.value("separador vazio");
+                throw Errors.value(Messages.pick("separador vazio", "empty separator"));
             }
             int i = v.lastIndexOf(sep);
             return i < 0 ? new PyTuple(new Object[] {"", "", v})

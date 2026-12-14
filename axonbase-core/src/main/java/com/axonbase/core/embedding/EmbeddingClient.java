@@ -310,7 +310,7 @@ public final class EmbeddingClient {
             }
             errors.incrementAndGet();
             nanos.addAndGet(System.nanoTime() - started);
-            throw AxonError.internal(failure == null ? Messages.get("embedding_bad_response", "sem resposta") : failure);
+            throw AxonError.internal(failure == null ? Messages.get("embedding_bad_response", Messages.pick("sem resposta", "no response")) : failure);
         } finally {
             pool.release();
         }
@@ -348,7 +348,7 @@ public final class EmbeddingClient {
         List<AxonValue> data = root.asObject().get("data").asArray();
         if (data.size() != expected) {
             throw AxonError.internal(Messages.get("embedding_bad_response",
-                "esperava " + expected + " vetores e vieram " + data.size()));
+                Messages.pick("esperava ", "expected ") + expected + Messages.pick(" vetores e vieram ", " vectors but got ") + data.size()));
         }
         double[][] ordered = new double[expected][];
         for (int i = 0; i < data.size(); i++) {
@@ -365,7 +365,7 @@ public final class EmbeddingClient {
             double[] vector = new double[raw.size()];
             for (int k = 0; k < raw.size(); k++) {
                 if (!raw.get(k).isNumber()) {
-                    throw AxonError.internal(Messages.get("embedding_bad_response", "vetor com valor não numérico"));
+                    throw AxonError.internal(Messages.get("embedding_bad_response", Messages.pick("vetor com valor não numérico", "vector with a non-numeric value")));
                 }
                 vector[k] = raw.get(k).asDouble();
             }
@@ -378,7 +378,7 @@ public final class EmbeddingClient {
         List<double[]> out = new ArrayList<>(expected);
         for (double[] v : ordered) {
             if (v == null) {
-                throw AxonError.internal(Messages.get("embedding_bad_response", "índices repetidos na resposta"));
+                throw AxonError.internal(Messages.get("embedding_bad_response", Messages.pick("índices repetidos na resposta", "repeated indexes in the response")));
             }
             out.add(v);
         }

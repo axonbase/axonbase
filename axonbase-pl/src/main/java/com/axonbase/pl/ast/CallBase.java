@@ -1,5 +1,6 @@
 package com.axonbase.pl.ast;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.rt.Errors;
 import com.axonbase.pl.rt.Frame;
 import com.axonbase.pl.rt.Ops;
@@ -62,20 +63,20 @@ public abstract class CallBase extends Expr {
             if (kwNames[i] == null) {
                 Object d = kwVals[i].eval(f);
                 if (!(d instanceof PyDict pd)) {
-                    throw Errors.type("o argumento de ** deve ser um mapeamento, nao '" + Types.nomeDe(d) + "'");
+                    throw Errors.type(Messages.pick("o argumento de ** deve ser um mapeamento, nao '", "the argument after ** must be a mapping, not '") + Types.nomeDe(d) + "'");
                 }
                 for (Map.Entry<Object, Object> e : pd.m.entrySet()) {
                     if (!(e.getKey() instanceof String k)) {
-                        throw Errors.type("as chaves de ** devem ser strings");
+                        throw Errors.type(Messages.pick("as chaves de ** devem ser strings", "** keys must be strings"));
                     }
                     if (m.containsKey(k)) {
-                        throw Errors.type("argumento nomeado repetido: '" + k + "'");
+                        throw Errors.type(Messages.pick("argumento nomeado repetido: '", "repeated keyword argument: '") + k + "'");
                     }
                     m.put(k, e.getValue());
                 }
             } else {
                 if (m.containsKey(kwNames[i])) {
-                    throw Errors.type("argumento nomeado repetido: '" + kwNames[i] + "'");
+                    throw Errors.type(Messages.pick("argumento nomeado repetido: '", "repeated keyword argument: '") + kwNames[i] + "'");
                 }
                 m.put(kwNames[i], kwVals[i].eval(f));
             }

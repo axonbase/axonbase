@@ -1,5 +1,6 @@
 package com.axonbase.pl.ast;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.rt.Errors;
 import com.axonbase.pl.rt.Frame;
 import com.axonbase.pl.rt.PyCallable;
@@ -28,6 +29,6 @@ public final class Call extends CallBase {
         if (fv instanceof PyCallable c) {
             return c.call(f, a, kw);
         }
-        throw Errors.type("o objeto do tipo '" + Types.nomeDe(fv) + "' nao e chamavel");
+        throw Errors.type(Messages.pick("o objeto do tipo '", "object of type '") + Types.nomeDe(fv) + Messages.pick("' nao e chamavel", "' is not callable"));
     }
 }

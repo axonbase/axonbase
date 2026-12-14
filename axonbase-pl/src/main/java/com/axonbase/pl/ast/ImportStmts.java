@@ -1,5 +1,6 @@
 package com.axonbase.pl.ast;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.rt.Attrs;
 import com.axonbase.pl.rt.Errors;
 import com.axonbase.pl.rt.Frame;
@@ -50,7 +51,7 @@ public final class ImportStmts {
                 } catch (com.axonbase.pl.PlRuntimeError e) {
                     if (e.excecao().type.isSubtypeOf(Types.ATTRIBUTE_ERROR)) {
                         throw Errors.make(Types.IMPORT_ERROR,
-                                "nao foi possivel importar o nome '" + names[i] + "' de '" + module + "'");
+                                Messages.pick("nao foi possivel importar o nome '", "cannot import name '") + names[i] + Messages.pick("' de '", "' from '") + module + "'");
                     }
                     throw e;
                 }

@@ -1,4 +1,5 @@
 package com.axonbase.pl;
+import com.axonbase.common.Messages;
 
 /** Erro de sintaxe do AxonPL, com posicao e trecho da linha. */
 public final class PlSyntaxError extends PlError {
@@ -17,7 +18,7 @@ public final class PlSyntaxError extends PlError {
      * @param trecho texto da linha com o problema
      */
     public PlSyntaxError(int linha, int coluna, String mensagem, String trecho) {
-        super("SyntaxError", "Erro de sintaxe na linha " + linha + ", coluna " + coluna + ": " + mensagem);
+        super("SyntaxError", Messages.pick("Erro de sintaxe na linha ", "Syntax error on line ") + linha + Messages.pick(", coluna ", ", column ") + coluna + ": " + mensagem);
         this.linha = linha;
         this.coluna = coluna;
         this.trecho = trecho == null ? "" : trecho;

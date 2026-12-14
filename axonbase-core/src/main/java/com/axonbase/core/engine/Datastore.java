@@ -602,16 +602,21 @@ public final class Datastore {
      */
     public Database openDatabase(Session session, String ns, String db) {
         if (session != null && session.readOnly() && ns != null && !ns.isBlank() && db != null && !db.isBlank()) {
-            Database existing = findDatabase(ns, db);
-            if (existing == null) {
-                // pode ser o catálogo sendo refeito: espera a releitura terminar antes de dizer que o banco não existe
-                synchronized (controlLock) {
-                    existing = findDatabase(ns, db);
-                }
-            }
+            Database existing = findSettledDatabase(ns, db);
             return existing != null ? existing : Database.unregistered(ns, db, backend);
         }
         return ensureDatabase(session, ns, db);
+    }
+
+    /** Como {@link #findDatabase}, mas só diz que o banco não existe depois de uma releitura do catálogo terminar. */
+    Database findSettledDatabase(String ns, String db) {
+        Database existing = findDatabase(ns, db);
+        if (existing != null) {
+            return existing;
+        }
+        synchronized (controlLock) {
+            return findDatabase(ns, db);
+        }
     }
 
     /** O motor está repondo definições gravadas no plano de controle. */
@@ -740,7 +745,7 @@ public final class Datastore {
         // só entra no plano de controle o que o replay aceita: uma definição do tipo e do nome registrados
         if (command.kind() != ControlCommand.Kind.DATABASE && command.kind() != ControlCommand.Kind.JKS
             && com.axonbase.core.control.ControlGuard.replayable(command).isEmpty()) {
-            throw com.axonbase.common.AxonError.internal("definição recusada pelo plano de controle: "
+            throw com.axonbase.common.AxonError.internal(Messages.pick("definição recusada pelo plano de controle: ", "definition refused by the control plane: ")
                 + command.kind() + " '" + command.name() + "'");
         }
         synchronized (controlLock) {

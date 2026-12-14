@@ -2,6 +2,7 @@ package com.axonbase.pl.rt;
 
 import static com.axonbase.pl.rt.Ops.*;
 
+import com.axonbase.common.Messages;
 import com.axonbase.value.AxonValue;
 import java.math.BigDecimal;
 import java.math.MathContext;
@@ -42,12 +43,12 @@ final class Arith {
             }
             case TRUEDIV:
                 if (y == 0) {
-                    throw Errors.zero("divisao por zero");
+                    throw Errors.zero(Messages.pick("divisao por zero", "division by zero"));
                 }
                 return trueDiv(x, y);
             case FLOORDIV:
                 if (y == 0) {
-                    throw Errors.zero("divisao inteira ou modulo por zero");
+                    throw Errors.zero(Messages.pick("divisao inteira ou modulo por zero", "integer division or modulo by zero"));
                 }
                 if (x == Long.MIN_VALUE && y == -1) {
                     throw Errors.overflow64();
@@ -55,14 +56,14 @@ final class Arith {
                 return Math.floorDiv(x, y);
             case MOD:
                 if (y == 0) {
-                    throw Errors.zero("divisao inteira ou modulo por zero");
+                    throw Errors.zero(Messages.pick("divisao inteira ou modulo por zero", "integer division or modulo by zero"));
                 }
                 return Math.floorMod(x, y);
             case POW:
                 return ipow(x, y);
             case LSHIFT: {
                 if (y < 0) {
-                    throw Errors.value("contagem de deslocamento negativa");
+                    throw Errors.value(Messages.pick("contagem de deslocamento negativa", "negative shift count"));
                 }
                 if (x == 0) {
                     return 0L;
@@ -78,7 +79,7 @@ final class Arith {
             }
             case RSHIFT:
                 if (y < 0) {
-                    throw Errors.value("contagem de deslocamento negativa");
+                    throw Errors.value(Messages.pick("contagem de deslocamento negativa", "negative shift count"));
                 }
                 return y >= 64 ? (x < 0 ? -1L : 0L) : x >> y;
             case BITAND:
@@ -100,7 +101,7 @@ final class Arith {
     static Object ipow(long x, long y) {
         if (y < 0) {
             if (x == 0) {
-                throw Errors.zero("0 nao pode ser elevado a uma potencia negativa");
+                throw Errors.zero(Messages.pick("0 nao pode ser elevado a uma potencia negativa", "0 cannot be raised to a negative power"));
             }
             return Math.pow(x, y);
         }
@@ -139,13 +140,13 @@ final class Arith {
                 return x * y;
             case TRUEDIV:
                 if (y == 0) {
-                    throw Errors.zero("divisao de float por zero");
+                    throw Errors.zero(Messages.pick("divisao de float por zero", "float division by zero"));
                 }
                 return x / y;
             case FLOORDIV:
             case MOD: {
                 if (y == 0) {
-                    throw Errors.zero("divisao de float por zero ou modulo por zero");
+                    throw Errors.zero(Messages.pick("divisao de float por zero ou modulo por zero", "float division or modulo by zero"));
                 }
                 double mod = x % y;
                 double div = (x - mod) / y;
@@ -173,19 +174,19 @@ final class Arith {
             }
             case POW: {
                 if (x == 0 && y < 0) {
-                    throw Errors.zero("0.0 nao pode ser elevado a uma potencia negativa");
+                    throw Errors.zero(Messages.pick("0.0 nao pode ser elevado a uma potencia negativa", "0.0 cannot be raised to a negative power"));
                 }
                 if (x < 0 && y != Math.floor(y) && !Double.isInfinite(y)) {
-                    throw Errors.value("resultado complexo nao e suportado no AxonPL");
+                    throw Errors.value(Messages.pick("resultado complexo nao e suportado no AxonPL", "complex results are not supported in AxonPL"));
                 }
                 double r = Math.pow(x, y);
                 if (Double.isInfinite(r) && !Double.isInfinite(x) && !Double.isInfinite(y)) {
-                    throw Errors.overflow("resultado numerico fora do intervalo");
+                    throw Errors.overflow(Messages.pick("resultado numerico fora do intervalo", "numerical result out of range"));
                 }
                 return r;
             }
             default:
-                throw Errors.type("tipos de operando nao suportados para " + OPSYM[op] + ": 'float' e 'float'");
+                throw Errors.type(Messages.pick("tipos de operando nao suportados para ", "unsupported operand types for ") + OPSYM[op] + Messages.pick(": 'float' e 'float'", ": 'float' and 'float'"));
         }
     }
 
@@ -199,24 +200,24 @@ final class Arith {
                 return x.multiply(y, MC);
             case TRUEDIV:
                 if (y.signum() == 0) {
-                    throw Errors.zero("divisao de Decimal por zero");
+                    throw Errors.zero(Messages.pick("divisao de Decimal por zero", "Decimal division by zero"));
                 }
                 return x.divide(y, MC);
             case FLOORDIV: {
                 if (y.signum() == 0) {
-                    throw Errors.zero("divisao de Decimal por zero");
+                    throw Errors.zero(Messages.pick("divisao de Decimal por zero", "Decimal division by zero"));
                 }
                 BigDecimal q = x.divideToIntegralValue(y);
                 return q.scale() > 0 ? q.setScale(0, RoundingMode.UNNECESSARY) : q;
             }
             case MOD:
                 if (y.signum() == 0) {
-                    throw Errors.zero("modulo de Decimal por zero");
+                    throw Errors.zero(Messages.pick("modulo de Decimal por zero", "Decimal modulo by zero"));
                 }
                 return x.remainder(y);
             case POW: {
                 if (y.stripTrailingZeros().scale() > 0) {
-                    throw Errors.value("potencia de Decimal com expoente fracionario nao e suportada");
+                    throw Errors.value(Messages.pick("potencia de Decimal com expoente fracionario nao e suportada", "Decimal power with a fractional exponent is not supported"));
                 }
                 int n = y.intValueExact();
                 if (n >= 0) {
@@ -225,13 +226,13 @@ final class Arith {
                 return BigDecimal.ONE.divide(x.pow(-n, MC), MC);
             }
             default:
-                throw Errors.type("tipos de operando nao suportados para " + OPSYM[op] + ": 'Decimal' e 'Decimal'");
+                throw Errors.type(Messages.pick("tipos de operando nao suportados para ", "unsupported operand types for ") + OPSYM[op] + Messages.pick(": 'Decimal' e 'Decimal'", ": 'Decimal' and 'Decimal'"));
         }
     }
 
     static RuntimeException badOperands(int op, Object a, Object b) {
-        return Errors.type("tipos de operando nao suportados para " + OPSYM[op] + ": '" + Types.nomeDe(a)
-                + "' e '" + Types.nomeDe(b) + "'");
+        return Errors.type(Messages.pick("tipos de operando nao suportados para ", "unsupported operand types for ") + OPSYM[op] + ": '" + Types.nomeDe(a)
+                + Messages.pick("' e '", "' and '") + Types.nomeDe(b) + "'");
     }
 
     static Object binarySlow(Frame f, int op, Object a, Object b) {
@@ -460,7 +461,7 @@ final class Arith {
         if (a instanceof AxonValue.Duration d) {
             return new AxonValue.Duration(-d.millis());
         }
-        throw Errors.type("operando invalido para - unario: '" + Types.nomeDe(a) + "'");
+        throw Errors.type(Messages.pick("operando invalido para - unario: '", "bad operand type for unary -: '") + Types.nomeDe(a) + "'");
     }
 
     static Object positive(Object a) {
@@ -470,14 +471,14 @@ final class Arith {
         if (a instanceof Boolean b) {
             return b ? 1L : 0L;
         }
-        throw Errors.type("operando invalido para + unario: '" + Types.nomeDe(a) + "'");
+        throw Errors.type(Messages.pick("operando invalido para + unario: '", "bad operand type for unary +: '") + Types.nomeDe(a) + "'");
     }
 
     static Object invert(Object a) {
         if (isIntLike(a)) {
             return ~asLong(a);
         }
-        throw Errors.type("operando invalido para ~: '" + Types.nomeDe(a) + "'");
+        throw Errors.type(Messages.pick("operando invalido para ~: '", "bad operand type for ~: '") + Types.nomeDe(a) + "'");
     }
 
 }

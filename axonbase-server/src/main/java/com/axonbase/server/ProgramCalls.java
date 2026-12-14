@@ -1,5 +1,6 @@
 package com.axonbase.server;
 
+import com.axonbase.common.Messages;
 import com.axonbase.core.Session;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.value.AxonValue;
@@ -22,7 +23,7 @@ final class ProgramCalls {
 
     static AxonValue call(Datastore ds, Session session, String name, List<AxonValue> args) {
         if (name == null || !NAME.matcher(name).matches()) {
-            throw new IllegalArgumentException("nome de funcao invalido: " + name);
+            throw new IllegalArgumentException(Messages.pick("nome de funcao invalido: ", "invalid function name: ") + name);
         }
         Map<String, AxonValue> vars = new LinkedHashMap<>();
         StringBuilder sql = new StringBuilder("CALL ").append(name).append('(');

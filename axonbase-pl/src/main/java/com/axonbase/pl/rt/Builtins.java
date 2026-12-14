@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.ast.Call;
 import com.axonbase.value.AxonValue;
 import java.math.BigDecimal;
@@ -27,7 +28,7 @@ public final class Builtins {
         TABLE.put(name, new Builtin(name, (f, a, kw) -> {
             Args.n(name, a, min, max);
             if (kw != null && !kw.isEmpty()) {
-                throw Errors.type(name + "() nao aceita argumentos nomeados");
+                throw Errors.type(name + Messages.pick("() nao aceita argumentos nomeados", "() takes no keyword arguments"));
             }
             return fn.call(f, a, kw);
         }));
@@ -48,10 +49,10 @@ public final class Builtins {
             }
             if (x instanceof Double d) {
                 if (Double.isNaN(d)) {
-                    throw Errors.value("nao e possivel converter NaN para inteiro");
+                    throw Errors.value(Messages.pick("nao e possivel converter NaN para inteiro", "cannot convert float NaN to integer"));
                 }
                 if (Double.isInfinite(d)) {
-                    throw Errors.overflow("nao e possivel converter infinito para inteiro");
+                    throw Errors.overflow(Messages.pick("nao e possivel converter infinito para inteiro", "cannot convert float infinity to integer"));
                 }
                 double r = Math.rint(d);
                 if (Math.abs(r) >= 9.2e18) {
@@ -66,7 +67,7 @@ public final class Builtins {
                 }
                 return bi.longValue();
             }
-            throw Errors.type("o tipo '" + Types.nomeDe(x) + "' nao suporta round()");
+            throw Errors.type(Messages.pick("o tipo '", "type '") + Types.nomeDe(x) + Messages.pick("' nao suporta round()", "' does not support round()"));
         }
         long n = Ops.index(nd);
         if (x instanceof Long || x instanceof Boolean) {
@@ -100,7 +101,7 @@ public final class Builtins {
         if (x instanceof BigDecimal b) {
             return b.setScale((int) n, RoundingMode.HALF_EVEN);
         }
-        throw Errors.type("o tipo '" + Types.nomeDe(x) + "' nao suporta round()");
+        throw Errors.type(Messages.pick("o tipo '", "type '") + Types.nomeDe(x) + Messages.pick("' nao suporta round()", "' does not support round()"));
     }
 
     private static Object sum(Frame f, Object[] a, Map<String, Object> kw) {
@@ -108,7 +109,7 @@ public final class Builtins {
         Args.onlyKw("sum", kw, "start");
         Object start = a.length > 1 ? a[1] : kw != null && kw.containsKey("start") ? kw.get("start") : (Object) 0L;
         if (start instanceof String) {
-            throw Errors.type("sum() nao pode somar strings: use ''.join(sequencia)");
+            throw Errors.type(Messages.pick("sum() nao pode somar strings: use ''.join(sequencia)", "sum() can't sum strings: use ''.join(sequence)"));
         }
         Iterator<Object> it = Ops.iter(f, a[0]);
         Object acc = start;
@@ -159,7 +160,7 @@ public final class Builtins {
         String nm = max ? "max" : "min";
         Args.onlyKw(nm, kw, "key", "default");
         if (a.length == 0) {
-            throw Errors.type(nm + "() espera pelo menos 1 argumento");
+            throw Errors.type(nm + Messages.pick("() espera pelo menos 1 argumento", "() expects at least 1 argument"));
         }
         List<Object> items = a.length == 1 ? Ops.toList(f, a[0]) : java.util.Arrays.asList(a);
         Object key = Args.kw(kw, "key");
@@ -168,7 +169,7 @@ public final class Builtins {
             if (kw != null && kw.containsKey("default")) {
                 return kw.get("default");
             }
-            throw Errors.value(nm + "() recebeu uma sequencia vazia");
+            throw Errors.value(nm + Messages.pick("() recebeu uma sequencia vazia", "() got an empty sequence"));
         }
         Object best = items.get(0);
         Object bk = hasKey ? inv(f, key, best) : best;
@@ -204,7 +205,7 @@ public final class Builtins {
             }
             return false;
         }
-        throw Errors.type("isinstance() espera um tipo ou tupla de tipos como segundo argumento");
+        throw Errors.type(Messages.pick("isinstance() espera um tipo ou tupla de tipos como segundo argumento", "isinstance() expects a type or a tuple of types as the second argument"));
     }
 
     static {
@@ -244,7 +245,7 @@ public final class Builtins {
                 }
             }
             if (step == 0) {
-                throw Errors.value("o terceiro argumento de range() nao pode ser zero");
+                throw Errors.value(Messages.pick("o terceiro argumento de range() nao pode ser zero", "range() arg 3 must not be zero"));
             }
             return new PyRange(start, stop, step);
         });
@@ -270,7 +271,7 @@ public final class Builtins {
         defKw("map", (f, a, kw) -> {
             Args.noKw("map", kw);
             if (a.length < 2) {
-                throw Errors.type("map() espera pelo menos 2 argumentos");
+                throw Errors.type(Messages.pick("map() espera pelo menos 2 argumentos", "map() expects at least 2 arguments"));
             }
             return Seqs.map(f, a[0], java.util.Arrays.copyOfRange(a, 1, a.length));
         });
@@ -298,7 +299,7 @@ public final class Builtins {
             if (x instanceof AxonValue.Duration d) {
                 return new AxonValue.Duration(Math.abs(d.millis()));
             }
-            throw Errors.type("operando invalido para abs(): '" + Types.nomeDe(x) + "'");
+            throw Errors.type(Messages.pick("operando invalido para abs(): '", "bad operand type for abs(): '") + Types.nomeDe(x) + "'");
         });
         def("round", 1, 2, (f, a, k) -> roundHalfEven(a[0], a.length > 1 ? a[1] : null));
         defKw("round", (f, a, kw) -> {
@@ -316,10 +317,10 @@ public final class Builtins {
             long e = Ops.asLong(a[1]);
             long m = Ops.asLong(a[2]);
             if (m == 0) {
-                throw Errors.value("pow() 3o argumento nao pode ser zero");
+                throw Errors.value(Messages.pick("pow() 3o argumento nao pode ser zero", "pow() 3rd argument cannot be zero"));
             }
             if (e < 0) {
-                throw Errors.value("pow() com modulo nao aceita expoente negativo no AxonPL");
+                throw Errors.value(Messages.pick("pow() com modulo nao aceita expoente negativo no AxonPL", "pow() with a modulus does not accept a negative exponent in AxonPL"));
             }
             BigInteger mm = BigInteger.valueOf(Math.abs(m));
             BigInteger r = BigInteger.valueOf(b).modPow(BigInteger.valueOf(e), mm);
@@ -352,7 +353,7 @@ public final class Builtins {
         def("iter", 1, 1, (f, a, k) -> new PyIterator(Ops.iter(f, a[0])));
         def("next", 1, 2, (f, a, k) -> {
             if (!(a[0] instanceof PyIterator it)) {
-                throw Errors.type("o objeto do tipo '" + Types.nomeDe(a[0]) + "' nao e um iterador");
+                throw Errors.type(Messages.pick("o objeto do tipo '", "object of type '") + Types.nomeDe(a[0]) + Messages.pick("' nao e um iterador", "' is not an iterator"));
             }
             if (it.hasNext()) {
                 return it.next();
@@ -368,13 +369,13 @@ public final class Builtins {
         def("chr", 1, 1, (f, a, k) -> {
             long c = Ops.index(a[0]);
             if (c < 0 || c > 0x10FFFF) {
-                throw Errors.value("chr() fora do intervalo");
+                throw Errors.value(Messages.pick("chr() fora do intervalo", "chr() arg not in range"));
             }
             return new String(Character.toChars((int) c));
         });
         def("ord", 1, 1, (f, a, k) -> {
             if (!(a[0] instanceof String s) || s.codePointCount(0, s.length()) != 1) {
-                throw Errors.type("ord() espera um unico caractere");
+                throw Errors.type(Messages.pick("ord() espera um unico caractere", "ord() expects a single character"));
             }
             return (long) s.codePointAt(0);
         });
@@ -386,7 +387,7 @@ public final class Builtins {
                 String s = Args.str(a[0], "rid");
                 int i = s.indexOf(':');
                 if (i <= 0 || i == s.length() - 1) {
-                    throw Errors.value("rid() espera 'tabela:chave'");
+                    throw Errors.value(Messages.pick("rid() espera 'tabela:chave'", "rid() expects 'table:key'"));
                 }
                 String key = s.substring(i + 1);
                 Object kv = key.matches("-?\\d{1,18}") ? AxonValue.num(Long.parseLong(key)) : AxonValue.str(key);
@@ -399,7 +400,7 @@ public final class Builtins {
             } else if (a[1] instanceof String s) {
                 kv = AxonValue.str(s);
             } else {
-                throw Errors.type("a chave de rid() deve ser texto ou inteiro");
+                throw Errors.type(Messages.pick("a chave de rid() deve ser texto ou inteiro", "the rid() key must be a string or an integer"));
             }
             return AxonValue.record(t, kv).asRecordId();
         });

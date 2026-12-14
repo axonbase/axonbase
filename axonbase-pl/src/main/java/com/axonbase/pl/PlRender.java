@@ -1,5 +1,6 @@
 package com.axonbase.pl;
 
+import com.axonbase.common.Messages;
 import com.axonbase.value.AxonValue;
 import java.util.List;
 import java.util.Map;
@@ -67,7 +68,7 @@ public final class PlRender {
         } else if (v.isArray() || v.isSet()) {
             List<AxonValue> l = v.isArray() ? v.asArray() : v.asSet();
             if (prof <= 0) {
-                sb.append("[... ").append(l.size()).append(" itens]");
+                sb.append("[... ").append(l.size()).append(Messages.pick(" itens]", " items]"));
                 return;
             }
             sb.append('[');
@@ -77,7 +78,7 @@ public final class PlRender {
                     sb.append(", ");
                 }
                 if (i++ >= MAX_ITENS || sb.length() > maxChars) {
-                    sb.append("... ").append(l.size()).append(" itens");
+                    sb.append("... ").append(l.size()).append(Messages.pick(" itens", " items"));
                     break;
                 }
                 escreve(sb, e, maxChars, prof - 1);
@@ -86,7 +87,7 @@ public final class PlRender {
         } else if (v.isObject()) {
             Map<String, AxonValue> m = v.asObject();
             if (prof <= 0) {
-                sb.append("{... ").append(m.size()).append(" chaves}");
+                sb.append("{... ").append(m.size()).append(Messages.pick(" chaves}", " keys}"));
                 return;
             }
             sb.append('{');
@@ -96,7 +97,7 @@ public final class PlRender {
                     sb.append(", ");
                 }
                 if (i++ >= MAX_ITENS || sb.length() > maxChars) {
-                    sb.append("... ").append(m.size()).append(" chaves");
+                    sb.append("... ").append(m.size()).append(Messages.pick(" chaves", " keys"));
                     break;
                 }
                 sb.append('\'').append(e.getKey()).append("': ");

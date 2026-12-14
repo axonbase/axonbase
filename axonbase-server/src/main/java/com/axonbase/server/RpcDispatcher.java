@@ -185,9 +185,9 @@ public final class RpcDispatcher {
      */
     private static String notLeaderError(AxonValue id, String leader, String address) {
         String detail = leader == null || leader.isEmpty()
-            ? "escrita recusada: nenhum líder conhecido neste momento"
-            : "escrita deve ser enviada ao líder " + leader
-                + (address == null || address.isEmpty() ? "" : " em " + address);
+            ? Messages.pick("escrita recusada: nenhum líder conhecido neste momento", "write refused: no leader is known at the moment")
+            : Messages.pick("escrita deve ser enviada ao líder ", "writes must be sent to the leader ") + leader
+                + (address == null || address.isEmpty() ? "" : Messages.pick(" em ", " at ") + address);
         return "{\"id\":" + idJson(id) + ",\"error\":{\"code\":" + NOT_LEADER
             + ",\"message\":\"" + esc(detail) + "\",\"kind\":\"NOT_LEADER\",\"leader\":\""
             + esc(leader == null ? "" : leader) + "\",\"leader_address\":\""

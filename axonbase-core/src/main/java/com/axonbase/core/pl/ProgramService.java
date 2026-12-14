@@ -137,7 +137,7 @@ public final class ProgramService {
                 p.name(), List.of(), null, p.definer(), p.body());
             case Statement.DropProgram d -> drop(session, d);
             case Statement.CallProgram c -> callStatement(session, c, eval);
-            default -> throw new AxonError(-32000, "sentenca AxonPL desconhecida");
+            default -> throw new AxonError(-32000, Messages.pick("sentenca AxonPL desconhecida", "unknown AxonPL statement"));
         };
     }
 
@@ -150,7 +150,7 @@ public final class ProgramService {
         if (!replaying) {
             checkName(kind, name);
             if (definer && Authz.authenticated(session.auth()) && !Authz.atLeast(session.auth(), Authz.Role.ADMIN)) {
-                throw new AxonError(-32002, "SECURITY DEFINER exige papel admin");
+                throw new AxonError(-32002, Messages.pick("SECURITY DEFINER exige papel admin", "SECURITY DEFINER requires the admin role"));
             }
         }
         ProgramDef existing = db.programs().get(name);
@@ -163,18 +163,18 @@ public final class ProgramService {
         }
         if (existing != null && !replaying) {
             if (!orReplace) {
-                throw new AxonError(-32000, "ja existe " + what(existing.kind()) + " '" + name
-                    + "'; use CREATE OR REPLACE para substituir");
+                throw new AxonError(-32000, Messages.pick("ja existe ", "there is already a ") + what(existing.kind()) + " '" + name
+                    + Messages.pick("'; use CREATE OR REPLACE para substituir", "'; use CREATE OR REPLACE to replace it"));
             }
             if (existing.kind() != kind) {
-                throw new AxonError(-32000, "'" + name + "' ja e " + what(existing.kind())
-                    + " e nao pode ser substituido por " + what);
+                throw new AxonError(-32000, "'" + name + Messages.pick("' ja e ", "' is already a ") + what(existing.kind())
+                    + Messages.pick(" e nao pode ser substituido por ", " and cannot be replaced by a ") + what);
             }
         }
         List<String> refusedDefaults = new ArrayList<>();
         List<ProgramDef.Param> ps = bindParams(eval, what(kind), name, params, replaying, refusedDefaults);
         if (returns != null && !ParamTypes.known(returns) && !replaying) {
-            throw new AxonError(-32000, "tipo de retorno desconhecido em '" + name + "': " + returns);
+            throw new AxonError(-32000, Messages.pick("tipo de retorno desconhecido em '", "unknown return type in '") + name + "': " + returns);
         }
 
         ProgramMeta meta = replaying ? ProgramMeta.replaying() : null;
@@ -185,7 +185,7 @@ public final class ProgramService {
         AxonValue owner = meta != null ? meta.owner() : ownerClaims(session);
         ProgramMeta effective = new ProgramMeta(version, created, updated, owner);
 
-        String programName = (kind == ProgramDef.Kind.FUNCTION ? "funcao " : kind == ProgramDef.Kind.PROCEDURE
+        String programName = (kind == ProgramDef.Kind.FUNCTION ? Messages.pick("funcao ", "function ") : kind == ProgramDef.Kind.PROCEDURE
             ? "procedure " : "package ") + name;
         String source = kind == ProgramDef.Kind.PACKAGE ? body : wrapSource(name, ps, body);
         PlProgram program = null;
@@ -224,20 +224,20 @@ public final class ProgramService {
             }
             ProgramDef target = db.programs().get(mod);
             if (mod.equals(name)) {
-                throw new AxonError(-32000, "import circular: '" + name + "' importa a si mesmo");
+                throw new AxonError(-32000, Messages.pick("import circular: '", "circular import: '") + name + Messages.pick("' importa a si mesmo", "' imports itself"));
             }
             if (target == null) {
-                throw new AxonError(-32000, "o package '" + mod + "' importado por '" + name + "' (linha "
-                    + imp.linha() + ") nao existe; crie-o antes com CREATE PACKAGE");
+                throw new AxonError(-32000, Messages.pick("o package '", "package '") + mod + Messages.pick("' importado por '", "' imported by '") + name + Messages.pick("' (linha ", "' (line ")
+                    + imp.linha() + Messages.pick(") nao existe; crie-o antes com CREATE PACKAGE", ") does not exist; create it first with CREATE PACKAGE"));
             }
             if (target.kind() != ProgramDef.Kind.PACKAGE) {
-                throw new AxonError(-32000, "'" + mod + "' importado por '" + name + "' (linha " + imp.linha()
-                    + ") e " + what(target.kind()) + ", nao um package");
+                throw new AxonError(-32000, "'" + mod + Messages.pick("' importado por '", "' imported by '") + name + Messages.pick("' (linha ", "' (line ") + imp.linha()
+                    + Messages.pick(") e ", ") is a ") + what(target.kind()) + Messages.pick(", nao um package", ", not a package"));
             }
             List<String> path = new ArrayList<>();
             path.add(name);
             if (reaches(db.programs(), mod, name, new HashSet<>(), path)) {
-                throw new AxonError(-32000, "import circular detectado: " + String.join(" -> ", path));
+                throw new AxonError(-32000, Messages.pick("import circular detectado: ", "circular import detected: ") + String.join(" -> ", path));
             }
         }
     }
@@ -276,12 +276,12 @@ public final class ProgramService {
     private void checkName(ProgramDef.Kind kind, String name) {
         String what = kindName(kind);
         if (!ProgramNames.validIdentifier(name)) {
-            throw new AxonError(-32000, "nome invalido para " + what + ": '" + name
-                + "' (use letras, digitos e sublinhado, sem comecar por digito)");
+            throw new AxonError(-32000, Messages.pick("nome invalido para ", "invalid name for ") + what + ": '" + name
+                + Messages.pick("' (use letras, digitos e sublinhado, sem comecar por digito)", "' (use letters, digits and underscore, not starting with a digit)"));
         }
         if (ProgramNames.reservedName(name)) {
-            throw new AxonError(-32000, "o nome '" + name + "' e reservado (namespace ou funcao embutida) e nao "
-                + "pode ser usado por " + what);
+            throw new AxonError(-32000, Messages.pick("o nome '", "name '") + name + Messages.pick("' e reservado (namespace ou funcao embutida) e nao ", "' is reserved (built-in namespace or function) and cannot ")
+                + Messages.pick("pode ser usado por ", "be used by a ") + what);
         }
     }
 
@@ -294,16 +294,16 @@ public final class ProgramService {
         for (Statement.ProgramParam p : params) {
             if (!replaying) {
                 if (!ProgramNames.validIdentifier(p.name()) || !seen.add(p.name())) {
-                    throw new AxonError(-32000, "parametro invalido ou repetido em " + what + " '" + name + "': "
+                    throw new AxonError(-32000, Messages.pick("parametro invalido ou repetido em ", "invalid or repeated parameter in ") + what + " '" + name + "': "
                         + p.name());
                 }
                 if (p.type() != null && !ParamTypes.known(p.type())) {
-                    throw new AxonError(-32000, "tipo desconhecido no parametro '" + p.name() + "' de '" + name
+                    throw new AxonError(-32000, Messages.pick("tipo desconhecido no parametro '", "unknown type in parameter '") + p.name() + Messages.pick("' de '", "' of '") + name
                         + "': " + p.type() + " (use int, float, decimal, string, bool, datetime, array, object, "
-                        + "record ou any)");
+                        + Messages.pick("record ou any)", "record or any)"));
                 }
                 if (p.defaultExpr() == null && sawDefault) {
-                    throw new AxonError(-32000, "parametro sem padrao depois de parametro com padrao em '" + name
+                    throw new AxonError(-32000, Messages.pick("parametro sem padrao depois de parametro com padrao em '", "a parameter without a default follows a parameter with a default in '") + name
                         + "': " + p.name());
                 }
             }
@@ -315,8 +315,8 @@ public final class ProgramService {
                 try {
                     dv = eval.apply(p.defaultExpr());
                 } catch (RuntimeException e) {
-                    String message = "o padrao do parametro '" + p.name() + "' de '" + name
-                        + "' nao e uma expressao constante valida: " + e.getMessage();
+                    String message = Messages.pick("o padrao do parametro '", "the default of parameter '") + p.name() + Messages.pick("' de '", "' of '") + name
+                        + Messages.pick("' nao e uma expressao constante valida: ", "' is not a valid constant expression: ") + e.getMessage();
                     // no reinício a definição abre assim mesmo, e a chamada responde com este erro
                     if (!replaying) {
                         throw new AxonError(-32000, message);
@@ -345,7 +345,7 @@ public final class ProgramService {
 
     private static String syntaxMessage(ProgramDef.Kind kind, String name, PlSyntaxError e) {
         int line = kind == ProgramDef.Kind.PACKAGE ? e.linha() : Math.max(1, e.linha() - 1);
-        return "Erro de sintaxe em " + what(kind) + " '" + name + "', linha " + line + ", coluna " + e.coluna()
+        return Messages.pick("Erro de sintaxe em ", "Syntax error in ") + what(kind) + " '" + name + Messages.pick("', linha ", "', line ") + line + Messages.pick(", coluna ", ", column ") + e.coluna()
             + ": " + e.mensagemSimples() + (e.trecho().isBlank() ? "" : "\n  " + e.trecho().strip());
     }
 
@@ -396,7 +396,7 @@ public final class ProgramService {
         ProgramDef.Kind kind = ProgramDef.Kind.valueOf(d.kind());
         ProgramDef existing = db.programs().get(d.name());
         if (existing == null || existing.kind() != kind) {
-            throw new AxonError(-32000, kindName(kind) + " '" + d.name() + "' nao existe");
+            throw new AxonError(-32000, kindName(kind) + " '" + d.name() + Messages.pick("' nao existe", "' does not exist"));
         }
         if (kind == ProgramDef.Kind.PACKAGE) {
             List<String> users = new ArrayList<>();
@@ -407,8 +407,8 @@ public final class ProgramService {
                 }
             }
             if (!users.isEmpty()) {
-                throw new AxonError(-32000, "o package '" + d.name() + "' e importado por " + String.join(", ", users)
-                    + " e nao pode ser removido; remova ou altere esses objetos antes");
+                throw new AxonError(-32000, Messages.pick("o package '", "package '") + d.name() + Messages.pick("' e importado por ", "' is imported by ") + String.join(", ", users)
+                    + Messages.pick(" e nao pode ser removido; remova ou altere esses objetos antes", " and cannot be removed; remove or change those objects first"));
             }
         }
         db.programs().remove(d.name());
@@ -426,7 +426,7 @@ public final class ProgramService {
         ProgramDef d = db.programs().get(name);
         if (d == null || !d.kind().name().equalsIgnoreCase(kind)) {
             throw new AxonError(-32000, kindName(ProgramDef.Kind.valueOf(kind.toUpperCase(java.util.Locale.ROOT)))
-                + " '" + name + "' nao existe");
+                + " '" + name + Messages.pick("' nao existe", "' does not exist"));
         }
         return ProgramInfo.full(d);
     }
@@ -475,7 +475,7 @@ public final class ProgramService {
                 return null;
             }
             if (def.kind() == ProgramDef.Kind.PROCEDURE) {
-                throw new AxonError(PL_ERROR, "'" + name + "' e uma procedure: chame com CALL " + name + "(...)");
+                throw new AxonError(PL_ERROR, "'" + name + Messages.pick("' e uma procedure: chame com CALL ", "' is a procedure: call it with CALL ") + name + "(...)");
             }
         }
         return invoke(session, catalog, def, fn, args, false);
@@ -497,12 +497,12 @@ public final class ProgramService {
         String fn = sep > 0 ? name.substring(sep + 2) : name;
         ProgramDef def = catalog.get(owner);
         if (def == null) {
-            throw new AxonError(PL_ERROR, "a funcao ou procedure '" + owner + "' nao existe");
+            throw new AxonError(PL_ERROR, Messages.pick("a funcao ou procedure '", "function or procedure '") + owner + Messages.pick("' nao existe", "' does not exist"));
         }
         if ((sep > 0) != (def.kind() == ProgramDef.Kind.PACKAGE)) {
             throw new AxonError(PL_ERROR, def.kind() == ProgramDef.Kind.PACKAGE
-                ? "'" + owner + "' e um package: chame com CALL " + owner + "::funcao(...)"
-                : "'" + owner + "' nao e um package");
+                ? "'" + owner + Messages.pick("' e um package: chame com CALL ", "' is a package: call it with CALL ") + owner + Messages.pick("::funcao(...)", "::function(...)")
+                : "'" + owner + Messages.pick("' nao e um package", "' is not a package"));
         }
         List<AxonValue> args = new ArrayList<>();
         for (Expr a : c.args()) {
@@ -559,13 +559,13 @@ public final class ProgramService {
     private AxonValue invoke(Session session, ProgramCatalog catalog, ProgramDef def, String fn,
                              List<AxonValue> rawArgs, boolean writable, DebugRun dbg) {
         if (def.broken()) {
-            throw new AxonError(PL_ERROR, kindName(def.kind()) + " '" + def.name() + "' esta quebrado: "
+            throw new AxonError(PL_ERROR, kindName(def.kind()) + " '" + def.name() + Messages.pick("' esta quebrado: ", "' is broken: ")
                 + def.error());
         }
         int[] level = depth.get();
         if (level[0] >= MAX_NESTING) {
-            throw new AxonError(PL_LIMIT, "aninhamento de chamadas SQL e AxonPL excedeu " + MAX_NESTING
-                + " niveis (recursao entre SQL e programas?)");
+            throw new AxonError(PL_LIMIT, Messages.pick("aninhamento de chamadas SQL e AxonPL excedeu ", "nesting of SQL and AxonPL calls exceeded ") + MAX_NESTING
+                + Messages.pick(" niveis (recursao entre SQL e programas?)", " levels (recursion between SQL and programs?)"));
         }
         boolean isPackage = def.kind() == ProgramDef.Kind.PACKAGE;
         List<AxonValue> args = isPackage ? rawArgs : bindArgs(def, rawArgs);
@@ -603,7 +603,7 @@ public final class ProgramService {
             PlNamespace ns = dbg != null ? runtime.exec(def.program(), host, limits, dbg.hook())
                 : namespaceOf(def, host, limits);
             if (isPackage && !publicFunction(ns, fn)) {
-                throw new AxonError(PL_ERROR, "o package '" + def.name() + "' nao tem a funcao publica '" + fn + "'");
+                throw new AxonError(PL_ERROR, Messages.pick("o package '", "package '") + def.name() + Messages.pick("' nao tem a funcao publica '", "' has no public function '") + fn + "'");
             }
             AxonValue r = callLocked(def, ns, fn, args, host, limits, dbg == null ? null : dbg.hook());
             return r == null ? AxonValue.nul() : r;
@@ -647,11 +647,11 @@ public final class ProgramService {
             got = lock.tryLock(ms, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new AxonError(PL_LIMIT, "interrompido esperando a trava do package '" + def.name() + "'");
+            throw new AxonError(PL_LIMIT, Messages.pick("interrompido esperando a trava do package '", "interrupted while waiting for the lock of package '") + def.name() + "'");
         }
         if (!got) {
-            throw new AxonError(PL_LIMIT, "tempo esgotado esperando a trava do estado global do package '"
-                + def.name() + "' (outra chamada o mantem ocupado; possivel espera circular entre packages)");
+            throw new AxonError(PL_LIMIT, Messages.pick("tempo esgotado esperando a trava do estado global do package '", "timed out waiting for the lock on the global state of package '")
+                + def.name() + Messages.pick("' (outra chamada o mantem ocupado; possivel espera circular entre packages)", "' (another call is holding it; possible circular wait between packages)"));
         }
         try {
             return ns.call(fn, args, null, host, limits, hook);
@@ -683,8 +683,8 @@ public final class ProgramService {
     private static List<AxonValue> bindArgs(ProgramDef def, List<AxonValue> given) {
         List<ProgramDef.Param> ps = def.params();
         if (given.size() > ps.size()) {
-            throw new AxonError(PL_ERROR, "a " + what(def.kind()) + " '" + def.name() + "' espera no maximo "
-                + ps.size() + " argumento(s), mas recebeu " + given.size());
+            throw new AxonError(PL_ERROR, Messages.pick("a ", "the ") + what(def.kind()) + " '" + def.name() + Messages.pick("' espera no maximo ", "' expects at most ")
+                + ps.size() + Messages.pick(" argumento(s), mas recebeu ", " argument(s), but got ") + given.size());
         }
         List<AxonValue> out = new ArrayList<>(ps.size());
         for (int i = 0; i < ps.size(); i++) {
@@ -695,7 +695,7 @@ public final class ProgramService {
             } else if (p.hasDefault()) {
                 v = p.defaultValue();
             } else {
-                throw new AxonError(PL_ERROR, "falta o argumento '" + p.name() + "' na chamada de '" + def.name()
+                throw new AxonError(PL_ERROR, Messages.pick("falta o argumento '", "missing argument '") + p.name() + Messages.pick("' na chamada de '", "' in the call to '") + def.name()
                     + "'");
             }
             out.add(ParamTypes.coerce(def.name(), p.name(), p.type(), v));
@@ -712,9 +712,9 @@ public final class ProgramService {
             if (le.limite() == PlLimitError.Tipo.CANCELADO) {
                 return new AxonError(QueryContext.CANCELLED, Messages.get("query_cancelled"));
             }
-            return new AxonError(PL_LIMIT, text(def, e, "Limite excedido em "));
+            return new AxonError(PL_LIMIT, text(def, e, Messages.pick("Limite excedido em ", "Limit exceeded in ")));
         }
-        return new AxonError(PL_ERROR, text(def, e, "Erro em "));
+        return new AxonError(PL_ERROR, text(def, e, Messages.pick("Erro em ", "Error in ")));
     }
 
     private static String text(ProgramDef def, PlError e, String prefix) {
@@ -722,15 +722,17 @@ public final class ProgramService {
             .append("': ").append(e.tipo()).append(": ").append(e.mensagem());
         List<PlTraceFrame> frames = e.traceback();
         if (!frames.isEmpty()) {
-            sb.append("\nTraceback (chamada mais recente por ultimo):");
+            sb.append(Messages.pick("\nTraceback (chamada mais recente por ultimo):", "\nTraceback (most recent call last):"));
             for (PlTraceFrame q : frames) {
-                boolean wrapped = q.programa().startsWith("funcao ") || q.programa().startsWith("procedure ");
+                // o nome foi gravado no idioma em vigor na compilacao, que pode nao ser o atual
+                boolean wrapped = q.programa().startsWith("funcao ") || q.programa().startsWith("function ")
+                    || q.programa().startsWith("procedure ");
                 int line = wrapped ? q.linha() - 1 : q.linha();
                 if (line < 1) {
                     continue;
                 }
-                sb.append("\n  Arquivo \"").append(q.programa()).append("\", linha ").append(line)
-                    .append(", em ").append(q.funcao());
+                sb.append(Messages.pick("\n  Arquivo \"", "\n  File \"")).append(q.programa()).append(Messages.pick("\", linha ", "\", line ")).append(line)
+                    .append(Messages.pick(", em ", ", in ")).append(q.funcao());
             }
         }
         return sb.toString();
@@ -738,7 +740,7 @@ public final class ProgramService {
 
     private static String what(ProgramDef.Kind kind) {
         return switch (kind) {
-            case FUNCTION -> "funcao";
+            case FUNCTION -> Messages.pick("funcao", "function");
             case PROCEDURE -> "procedure";
             case PACKAGE -> "package";
         };
@@ -746,9 +748,9 @@ public final class ProgramService {
 
     private static String kindName(ProgramDef.Kind kind) {
         return switch (kind) {
-            case FUNCTION -> "a funcao";
-            case PROCEDURE -> "a procedure";
-            case PACKAGE -> "o package";
+            case FUNCTION -> Messages.pick("a funcao", "function");
+            case PROCEDURE -> Messages.pick("a procedure", "procedure");
+            case PACKAGE -> Messages.pick("o package", "package");
         };
     }
 

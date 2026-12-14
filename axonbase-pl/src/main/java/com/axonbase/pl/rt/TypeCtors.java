@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.List;
@@ -20,10 +21,10 @@ final class TypeCtors {
         }
         if (x instanceof Double d) {
             if (Double.isNaN(d)) {
-                throw Errors.value("nao e possivel converter NaN para inteiro");
+                throw Errors.value(Messages.pick("nao e possivel converter NaN para inteiro", "cannot convert float NaN to integer"));
             }
             if (Double.isInfinite(d)) {
-                throw Errors.overflow("nao e possivel converter infinito para inteiro");
+                throw Errors.overflow(Messages.pick("nao e possivel converter infinito para inteiro", "cannot convert float infinity to integer"));
             }
             if (Math.abs(d) >= 9.2e18) {
                 throw Errors.overflow64();
@@ -40,7 +41,7 @@ final class TypeCtors {
         if (x instanceof String s) {
             return NumParse.parseInt(s, base == null ? 10 : (int) Ops.index(base));
         }
-        throw Errors.type("int() nao aceita um argumento do tipo '" + Types.nomeDe(x) + "'");
+        throw Errors.type(Messages.pick("int() nao aceita um argumento do tipo '", "int() does not accept an argument of type '") + Types.nomeDe(x) + "'");
     }
 
     static BigDecimal toDecimal(Object x) {
@@ -52,14 +53,14 @@ final class TypeCtors {
         }
         if (x instanceof Double d) {
             if (Double.isNaN(d) || Double.isInfinite(d)) {
-                throw Errors.value("Decimal nao suporta NaN nem infinito no AxonPL");
+                throw Errors.value(Messages.pick("Decimal nao suporta NaN nem infinito no AxonPL", "Decimal does not support NaN or infinity in AxonPL"));
             }
             return new BigDecimal(d);
         }
         if (x instanceof String s) {
             return NumParse.parseDecimal(s);
         }
-        throw Errors.type("Decimal() nao aceita um argumento do tipo '" + Types.nomeDe(x) + "'");
+        throw Errors.type(Messages.pick("Decimal() nao aceita um argumento do tipo '", "Decimal() does not accept an argument of type '") + Types.nomeDe(x) + "'");
     }
 
     static void install(Map<String, Object> table) {
@@ -71,7 +72,7 @@ final class TypeCtors {
             }
             Object base = a.length > 1 ? a[1] : Args.kw(kw, "base");
             if (base != null && !(a[0] instanceof String)) {
-                throw Errors.type("int() so aceita base com argumento texto");
+                throw Errors.type(Messages.pick("int() so aceita base com argumento texto", "int() only accepts a base with a string argument"));
             }
             return toInt(a[0], base);
         });
@@ -91,7 +92,7 @@ final class TypeCtors {
             if (Ops.isNum(x)) {
                 return Ops.toDouble(x);
             }
-            throw Errors.type("float() nao aceita um argumento do tipo '" + Types.nomeDe(x) + "'");
+            throw Errors.type(Messages.pick("float() nao aceita um argumento do tipo '", "float() does not accept an argument of type '") + Types.nomeDe(x) + "'");
         });
         ctor(Types.STR, (f, a, kw) -> {
             Args.n("str", a, 0, 1);
@@ -135,7 +136,7 @@ final class TypeCtors {
                     for (Object item : Ops.toList(f, a[0])) {
                         List<Object> pair = Ops.toList(f, item);
                         if (pair.size() != 2) {
-                            throw Errors.value("cada elemento de dict() deve ser um par chave/valor");
+                            throw Errors.value(Messages.pick("cada elemento de dict() deve ser um par chave/valor", "each dict() element must be a key/value pair"));
                         }
                         d.put(pair.get(0), pair.get(1));
                     }
@@ -153,7 +154,7 @@ final class TypeCtors {
             }
             if (a[0] instanceof String s) {
                 if (a.length < 2) {
-                    throw Errors.type("bytes(str) exige o nome da codificacao, por exemplo 'utf-8'");
+                    throw Errors.type(Messages.pick("bytes(str) exige o nome da codificacao, por exemplo 'utf-8'", "bytes(str) requires an encoding name, for example 'utf-8'"));
                 }
                 return new PyBytes(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
@@ -166,7 +167,7 @@ final class TypeCtors {
             for (int i = 0; i < b.length; i++) {
                 long v = Ops.index(items.get(i));
                 if (v < 0 || v > 255) {
-                    throw Errors.value("bytes deve estar em range(0, 256)");
+                    throw Errors.value(Messages.pick("bytes deve estar em range(0, 256)", "bytes must be in range(0, 256)"));
                 }
                 b[i] = (byte) v;
             }

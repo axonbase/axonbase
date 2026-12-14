@@ -1,5 +1,6 @@
 package com.axonbase.core.pl;
 
+import com.axonbase.common.Messages;
 import com.axonbase.common.AxonError;
 import com.axonbase.value.AxonValue;
 import java.math.BigDecimal;
@@ -41,8 +42,8 @@ final class ParamTypes {
         } catch (RuntimeException invalid) {
             // cai no erro padrão abaixo
         }
-        throw new AxonError(-32040, "argumento '" + param + "' da funcao '" + function + "' deve ser " + type
-            + ", mas recebeu " + describe(v));
+        throw new AxonError(-32040, Messages.pick("argumento '", "argument '") + param + Messages.pick("' da funcao '", "' of function '") + function + Messages.pick("' deve ser ", "' must be ") + type
+            + Messages.pick(", mas recebeu ", ", but got ") + describe(v));
     }
 
     private static AxonValue convert(String type, AxonValue v) {

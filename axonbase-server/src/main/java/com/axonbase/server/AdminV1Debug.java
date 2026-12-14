@@ -1,5 +1,6 @@
 package com.axonbase.server;
 
+import com.axonbase.common.Messages;
 import com.axonbase.core.pl.DebugException;
 import com.axonbase.core.pl.DebugManager;
 import com.axonbase.core.pl.DebugRequest;
@@ -39,7 +40,7 @@ final class AdminV1Debug {
         // o teto de leitura vale também para um token sem papel, que o teto não rebaixa; listar continua livre
         if (!listing
             && AxonServer.parseRoleCap(req.getHeader(AxonServer.ROLE_CAP_HEADER)) == Authz.Role.VIEWER) {
-            throw new AdminV1Servlet.ApiError(403, "FORBIDDEN", "depurar exige papel operator ou superior");
+            throw new AdminV1Servlet.ApiError(403, "FORBIDDEN", Messages.pick("depurar exige papel operator ou superior", "debugging requires the operator role or higher"));
         }
         try {
             if (start) {
@@ -99,7 +100,7 @@ final class AdminV1Debug {
         AxonValue a = b.get("args");
         if (a != null && !a.isNull() && !a.isNone()) {
             if (!a.isArray()) {
-                throw new AdminV1Servlet.ApiError(400, "BAD_REQUEST", "args deve ser uma lista");
+                throw new AdminV1Servlet.ApiError(400, "BAD_REQUEST", Messages.pick("args deve ser uma lista", "args must be a list"));
             }
             args.addAll(a.asArray());
         }
@@ -128,7 +129,7 @@ final class AdminV1Debug {
     private static void guard(AdminV1Servlet api, AdminV1Servlet.Caller c, String ns, String db) {
         api.needScope(c, ns, db, Authz.Role.NONE);
         if (c.role() == Authz.Role.VIEWER) {
-            throw new AdminV1Servlet.ApiError(403, "FORBIDDEN", "depurar exige papel operator ou superior");
+            throw new AdminV1Servlet.ApiError(403, "FORBIDDEN", Messages.pick("depurar exige papel operator ou superior", "debugging requires the operator role or higher"));
         }
     }
 
@@ -138,7 +139,7 @@ final class AdminV1Debug {
             return fallback;
         }
         if (!v.isBool()) {
-            throw new AdminV1Servlet.ApiError(400, "BAD_REQUEST", key + " deve ser verdadeiro ou falso");
+            throw new AdminV1Servlet.ApiError(400, "BAD_REQUEST", key + Messages.pick(" deve ser verdadeiro ou falso", " must be true or false"));
         }
         return v.asBool();
     }
@@ -149,11 +150,11 @@ final class AdminV1Debug {
             return out;
         }
         if (!v.isArray()) {
-            throw new AdminV1Servlet.ApiError(400, "BAD_REQUEST", "a lista de linhas deve ser um array de inteiros");
+            throw new AdminV1Servlet.ApiError(400, "BAD_REQUEST", Messages.pick("a lista de linhas deve ser um array de inteiros", "the list of lines must be an array of integers"));
         }
         for (AxonValue e : v.asArray()) {
             if (!e.isInteger()) {
-                throw new AdminV1Servlet.ApiError(400, "BAD_REQUEST", "linha invalida: " + e);
+                throw new AdminV1Servlet.ApiError(400, "BAD_REQUEST", Messages.pick("linha invalida: ", "invalid line: ") + e);
             }
             out.add((int) e.asLong());
         }
@@ -168,7 +169,7 @@ final class AdminV1Debug {
         try {
             return Long.parseLong(v.trim());
         } catch (NumberFormatException e) {
-            throw new AdminV1Servlet.ApiError(400, "BAD_REQUEST", "parametro " + name + " invalido");
+            throw new AdminV1Servlet.ApiError(400, "BAD_REQUEST", Messages.pick("parametro ", "parameter ") + name + Messages.pick(" invalido", " is invalid"));
         }
     }
 

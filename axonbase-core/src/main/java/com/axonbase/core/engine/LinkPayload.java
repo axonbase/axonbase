@@ -1,5 +1,6 @@
 package com.axonbase.core.engine;
 
+import com.axonbase.common.Messages;
 import com.axonbase.parser.AxonQl;
 import com.axonbase.parser.ast.Expr;
 import com.axonbase.parser.ast.Statement;
@@ -72,7 +73,7 @@ final class LinkPayload {
         try {
             List<Statement> statements = AxonQl.parse(axonql).statements();
             if (statements.size() != 1) {
-                return Optional.of("é preciso exatamente uma sentença");
+                return Optional.of(Messages.pick("é preciso exatamente uma sentença", "exactly one statement is required"));
             }
             top(statements.get(0));
             return Optional.empty();
@@ -80,7 +81,7 @@ final class LinkPayload {
             return Optional.of(e.getMessage());
         } catch (RuntimeException e) {
             // o que não se consegue ler não segue
-            return Optional.of("o texto não pôde ser conferido");
+            return Optional.of(Messages.pick("o texto não pôde ser conferido", "the text could not be checked"));
         }
     }
 
@@ -255,14 +256,14 @@ final class LinkPayload {
             case Expr.Ident x -> { }
             case Expr.Path x -> { }
             // seria resolvido no participante, com as variáveis da sessão da ligação
-            case Expr.Param x -> refuse("parâmetro $" + x.name());
+            case Expr.Param x -> refuse(Messages.pick("parâmetro $", "parameter $") + x.name());
             // seria outra ligação ou outro banco do participante
-            case Expr.Qualified x -> refuse("nome qualificado " + x.link() + "." + x.table());
-            case Expr.Block x -> refuse("bloco de sentenças");
-            case Expr.SubQuery x -> refuse("subconsulta");
+            case Expr.Qualified x -> refuse(Messages.pick("nome qualificado ", "qualified name ") + x.link() + "." + x.table());
+            case Expr.Block x -> refuse(Messages.pick("bloco de sentenças", "statement block"));
+            case Expr.SubQuery x -> refuse(Messages.pick("subconsulta", "subquery"));
             case Expr.Call x -> {
                 if (!PURE_FUNCTIONS.contains(x.name())) {
-                    refuse("função " + x.name());
+                    refuse(Messages.pick("função ", "function ") + x.name());
                 }
                 all(x.args());
             }
@@ -299,13 +300,13 @@ final class LinkPayload {
             case Expr.Part.Last x -> { }
             case Expr.Part.Index x -> expr(x.index());
             case Expr.Part.Where x -> expr(x.cond());
-            case Expr.Part.Method x -> refuse("chamada de método " + x.name());
+            case Expr.Part.Method x -> refuse(Messages.pick("chamada de método ", "method call ") + x.name());
             case Expr.Part.Graph x -> expr(x.lookup());
         }
     }
 
     private static void refuse(Statement statement) {
-        refuse("sentença " + statement.getClass().getSimpleName());
+        refuse(Messages.pick("sentença ", "statement ") + statement.getClass().getSimpleName());
     }
 
     private static void refuse(String reason) {
