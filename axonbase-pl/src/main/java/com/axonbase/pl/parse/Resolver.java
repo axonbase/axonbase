@@ -1,5 +1,6 @@
 package com.axonbase.pl.parse;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlSyntaxError;
 import com.axonbase.pl.ast.FunctionCode;
 import com.axonbase.pl.ast.Name;
@@ -42,7 +43,7 @@ final class Resolver {
                     Scope p = s.parent;
                     Integer ps = p.module ? null : p.slots.get(fv);
                     if (ps == null) {
-                        throw new PlSyntaxError(c.line, 1, "variavel livre '" + fv + "' sem ligacao em escopo externo", "");
+                        throw new PlSyntaxError(c.line, 1, Messages.pick("variavel livre '", "free variable '") + fv + Messages.pick("' sem ligacao em escopo externo", "' has no binding in an outer scope"), "");
                     }
                     c.freeCapture[k++] = ps;
                 }
@@ -94,7 +95,7 @@ final class Resolver {
                 }
                 a = a.parent;
             }
-            throw new PlSyntaxError(r.line, r.col, "nonlocal '" + id + "' sem ligacao em funcao externa", "");
+            throw new PlSyntaxError(r.line, r.col, "nonlocal '" + id + Messages.pick("' sem ligacao em funcao externa", "' has no binding in an outer function"), "");
         }
         if (s.bound.contains(id)) {
             r.kind = Name.LOCAL;

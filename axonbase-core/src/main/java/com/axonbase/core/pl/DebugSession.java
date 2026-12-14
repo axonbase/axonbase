@@ -1,5 +1,6 @@
 package com.axonbase.core.pl;
 
+import com.axonbase.common.Messages;
 import com.axonbase.common.AxonError;
 import com.axonbase.core.Session;
 import com.axonbase.core.engine.Datastore;
@@ -136,7 +137,7 @@ public final class DebugSession {
             failure = e.getMessage();
             finalState = classify();
         } catch (RuntimeException e) {
-            failure = "erro interno da depuracao: " + e;
+            failure = Messages.pick("erro interno da depuracao: ", "debug internal error: ") + e;
             finalState = classify();
         } finally {
             rollbackIfOpen();
@@ -293,7 +294,7 @@ public final class DebugSession {
     /** continue, stepOver, stepInto, stepOut, pause ou stop. */
     public AxonValue command(String name) {
         if (name == null) {
-            throw new DebugException(DebugException.Kind.BAD_REQUEST, "comando ausente");
+            throw new DebugException(DebugException.Kind.BAD_REQUEST, Messages.pick("comando ausente", "missing command"));
         }
         switch (name) {
             case "continue" -> resume(PlDebugger.Comando.CONTINUAR);
@@ -302,13 +303,13 @@ public final class DebugSession {
             case "stepOut" -> resume(PlDebugger.Comando.PASSO_FORA);
             case "pause" -> {
                 if (!active()) {
-                    throw new DebugException(DebugException.Kind.CONFLICT, "a sessao ja terminou");
+                    throw new DebugException(DebugException.Kind.CONFLICT, Messages.pick("a sessao ja terminou", "the session has already ended"));
                 }
                 debugger.pausar();
             }
             case "stop" -> stop();
-            default -> throw new DebugException(DebugException.Kind.BAD_REQUEST, "comando desconhecido: " + name
-                + " (use continue, stepOver, stepInto, stepOut, pause ou stop)");
+            default -> throw new DebugException(DebugException.Kind.BAD_REQUEST, Messages.pick("comando desconhecido: ", "unknown command: ") + name
+                + Messages.pick(" (use continue, stepOver, stepInto, stepOut, pause ou stop)", " (use continue, stepOver, stepInto, stepOut, pause or stop)"));
         }
         return describe();
     }
@@ -316,7 +317,7 @@ public final class DebugSession {
     private void resume(PlDebugger.Comando c) {
         synchronized (lock) {
             if (!state.equals(PAUSED)) {
-                throw new DebugException(DebugException.Kind.CONFLICT, "a execucao nao esta pausada (estado: "
+                throw new DebugException(DebugException.Kind.CONFLICT, Messages.pick("a execucao nao esta pausada (estado: ", "execution is not paused (state: ")
                     + state + ")");
             }
             state = RUNNING;
@@ -350,7 +351,7 @@ public final class DebugSession {
     public void breakpoints(Set<Integer> lines) {
         for (Integer l : lines) {
             if (l == null || l < 1) {
-                throw new DebugException(DebugException.Kind.BAD_REQUEST, "linha de breakpoint invalida: " + l);
+                throw new DebugException(DebugException.Kind.BAD_REQUEST, Messages.pick("linha de breakpoint invalida: ", "invalid breakpoint line: ") + l);
             }
         }
         debugger.breakpoints(lines);

@@ -1,5 +1,6 @@
 package com.axonbase.pl;
 
+import com.axonbase.common.Messages;
 import com.axonbase.value.AxonValue;
 import java.util.ArrayList;
 import java.util.List;
@@ -152,7 +153,7 @@ public final class PlDebugger implements PlDebugHook {
     public void comando(Comando c) {
         synchronized (trava) {
             if (estado != Estado.PAUSADO) {
-                throw new PlDebugError("a execucao nao esta pausada");
+                throw new PlDebugError(Messages.pick("a execucao nao esta pausada", "execution is not paused"));
             }
             estado = Estado.EXECUTANDO;
         }
@@ -185,7 +186,7 @@ public final class PlDebugger implements PlDebugHook {
     /** Avalia uma expressao no quadro de topo da pausa. Bloqueia ate a thread de execucao responder. */
     public AxonValue avaliar(String expressao) {
         if (estado != Estado.PAUSADO) {
-            throw new PlDebugError("a execucao nao esta pausada");
+            throw new PlDebugError(Messages.pick("a execucao nao esta pausada", "execution is not paused"));
         }
         CompletableFuture<AxonValue> f = new CompletableFuture<>();
         fila.add(new Avaliacao(expressao, f));
@@ -197,10 +198,10 @@ public final class PlDebugger implements PlDebugHook {
             }
             throw new PlDebugError(String.valueOf(e.getCause()));
         } catch (TimeoutException e) {
-            throw new PlDebugError("a avaliacao demorou demais");
+            throw new PlDebugError(Messages.pick("a avaliacao demorou demais", "the evaluation took too long"));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new PlDebugError("avaliacao interrompida");
+            throw new PlDebugError(Messages.pick("avaliacao interrompida", "evaluation interrupted"));
         }
     }
 
@@ -239,7 +240,7 @@ public final class PlDebugger implements PlDebugHook {
 
     private PlLimitError cancelamento() {
         return new PlLimitError(PlLimitError.Tipo.CANCELADO, expirou
-            ? "sessao de depuracao encerrada por ociosidade" : "depuracao encerrada");
+            ? Messages.pick("sessao de depuracao encerrada por ociosidade", "debug session closed due to inactivity") : Messages.pick("depuracao encerrada", "debugging ended"));
     }
 
     private void pausarAqui(PlFrame frame, String motivo) {
@@ -310,7 +311,7 @@ public final class PlDebugger implements PlDebugHook {
         Object item;
         while ((item = fila.poll()) != null) {
             if (item instanceof Avaliacao a) {
-                a.resultado().completeExceptionally(new PlDebugError("a execucao nao esta mais pausada"));
+                a.resultado().completeExceptionally(new PlDebugError(Messages.pick("a execucao nao esta mais pausada", "execution is no longer paused")));
             }
         }
     }

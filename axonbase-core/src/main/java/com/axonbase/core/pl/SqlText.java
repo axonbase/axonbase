@@ -1,5 +1,6 @@
 package com.axonbase.core.pl;
 
+import com.axonbase.common.Messages;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.parser.AxonQl;
 import com.axonbase.parser.ast.Query;
@@ -46,18 +47,18 @@ final class SqlText {
     /** Controle de transação e de escopo é de quem chamou, não do programa. */
     private static String forbiddenIn(Statement s) {
         if (s instanceof Statement.Begin || s instanceof Statement.Commit || s instanceof Statement.Cancel) {
-            return "BEGIN, COMMIT e CANCEL (a transacao e de quem chamou)";
+            return Messages.pick("BEGIN, COMMIT e CANCEL (a transacao e de quem chamou)", "BEGIN, COMMIT and CANCEL (the transaction belongs to the caller)");
         }
         if (s instanceof Statement.Use) {
-            return "USE (o escopo e de quem chamou)";
+            return Messages.pick("USE (o escopo e de quem chamou)", "USE (the scope belongs to the caller)");
         }
         if (s instanceof Statement.BeginSaga || s instanceof Statement.CommitSaga
             || s instanceof Statement.CancelSaga || s instanceof Statement.JoinSaga
             || s instanceof Statement.LeaveSaga) {
-            return "comandos de SAGA";
+            return Messages.pick("comandos de SAGA", "SAGA commands");
         }
         if (s instanceof Statement.Live || s instanceof Statement.Kill) {
-            return "LIVE e KILL";
+            return Messages.pick("LIVE e KILL", "LIVE and KILL");
         }
         return null;
     }

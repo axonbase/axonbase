@@ -1,5 +1,6 @@
 package com.axonbase.pl;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.rt.Convert;
 import com.axonbase.pl.rt.Ctx;
 import com.axonbase.pl.rt.Errors;
@@ -66,9 +67,9 @@ public final class PlRuntime {
         } catch (PlError e) {
             throw e;
         } catch (StackOverflowError so) {
-            throw Errors.limite(PlLimitError.Tipo.PROFUNDIDADE, "pilha de execucao esgotada (recursao funda demais)");
+            throw Errors.limite(PlLimitError.Tipo.PROFUNDIDADE, Messages.pick("pilha de execucao esgotada (recursao funda demais)", "maximum recursion depth exceeded"));
         } catch (RuntimeException e) {
-            throw Errors.runtime("erro interno do interpretador AxonPL: " + e);
+            throw Errors.runtime(Messages.pick("erro interno do interpretador AxonPL: ", "AxonPL interpreter internal error: ") + e);
         } finally {
             lim.passosExecutados(ctx.steps);
         }
@@ -78,10 +79,10 @@ public final class PlRuntime {
         int idx = mi.program.indiceGlobal(fn);
         Object v = idx < 0 ? null : mi.globals[idx];
         if (v == null) {
-            throw Errors.name("a funcao '" + fn + "' nao existe no programa '" + mi.programa + "'");
+            throw Errors.name(Messages.pick("a funcao '", "function '") + fn + Messages.pick("' nao existe no programa '", "' does not exist in program '") + mi.programa + "'");
         }
         if (!(v instanceof PyCallable c)) {
-            throw Errors.type("'" + fn + "' nao e uma funcao");
+            throw Errors.type("'" + fn + Messages.pick("' nao e uma funcao", "' is not a function"));
         }
         Object[] a = new Object[args == null ? 0 : args.size()];
         for (int i = 0; i < a.length; i++) {

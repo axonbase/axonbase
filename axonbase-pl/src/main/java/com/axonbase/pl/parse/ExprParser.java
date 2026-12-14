@@ -1,5 +1,6 @@
 package com.axonbase.pl.parse;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlSyntaxError;
 import com.axonbase.pl.ast.Attribute;
 import com.axonbase.pl.ast.BinOp;
@@ -56,11 +57,11 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
             SubParser sp = new SubParser(src, ts, this);
             Expr e = sp.expression();
             if (sp.peek().type != T.NEWLINE && sp.peek().type != T.EOF) {
-                throw new PlSyntaxError(at.line, at.col, "expressao invalida dentro da f-string", "");
+                throw new PlSyntaxError(at.line, at.col, Messages.pick("expressao invalida dentro da f-string", "invalid expression inside the f-string"), "");
             }
             return e;
         } catch (PlSyntaxError e) {
-            throw err(at, "em f-string: " + e.mensagemSimples());
+            throw err(at, Messages.pick("em f-string: ", "in f-string: ") + e.mensagemSimples());
         }
     }
 
@@ -87,12 +88,12 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
         }
         Expr e = orTest();
         if (isOp(":=")) {
-            throw unsupported(peek(), "o operador walrus (:=)");
+            throw unsupported(peek(), Messages.pick("o operador walrus (:=)", "the walrus operator (:=)"));
         }
         if (isName("if")) {
             next();
             Expr c = orTest();
-            expectName("else", "na expressao condicional");
+            expectName("else", Messages.pick("na expressao condicional", "in the conditional expression"));
             Expr alt = expression();
             return new IfExp(c, e, alt).at(t.line, t.col);
         }
@@ -307,7 +308,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
             } else if (o.isOp("%")) {
                 op = Ops.MOD;
             } else if (o.isOp("@")) {
-                throw unsupported(o, "o operador de matriz @");
+                throw unsupported(o, Messages.pick("o operador de matriz @", "the matrix operator @"));
             } else {
                 return e;
             }
@@ -357,7 +358,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
                 next();
                 Token n = peek();
                 if (n.type != T.NAME) {
-                    throw err(n, "esperado o nome de um atributo depois do '.'");
+                    throw err(n, Messages.pick("esperado o nome de um atributo depois do '.'", "expected an attribute name after '.'"));
                 }
                 next();
                 if (isOp("(")) {
@@ -374,7 +375,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
             } else if (o.isOp("[")) {
                 next();
                 Expr idx = subscriptList();
-                expectOp("]", "para fechar o indice");
+                expectOp("]", Messages.pick("para fechar o indice", "to close the subscript"));
                 e = new Subscript(e, idx).at(t.line, t.col);
             } else {
                 return e;
@@ -411,10 +412,10 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
                 if (isName("for")) {
                     e = compTail('l', null, e, refMark, childMark, t);
                     if (!isOp(")")) {
-                        throw err(peek(), "a expressao geradora deve ser o unico argumento (coloque entre parenteses)");
+                        throw err(peek(), Messages.pick("a expressao geradora deve ser o unico argumento (coloque entre parenteses)", "a generator expression must be the only argument (wrap it in parentheses)"));
                     }
                 } else if (!names.isEmpty() && !(e instanceof Starred)) {
-                    throw err(t, "argumento posicional depois de argumento nomeado");
+                    throw err(t, Messages.pick("argumento posicional depois de argumento nomeado", "positional argument follows keyword argument"));
                 }
                 pos.add(e);
             }
@@ -422,7 +423,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
                 break;
             }
         }
-        expectOp(")", "para fechar a chamada");
+        expectOp(")", Messages.pick("para fechar a chamada", "to close the call"));
         return new CallArgs(pos.toArray(new Expr[0]), names.toArray(new String[0]), vals.toArray(new Expr[0]));
     }
 
@@ -474,7 +475,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
             case INT:
                 next();
                 if (t.value instanceof BigInteger) {
-                    throw err(t, "inteiro literal fora do intervalo de 64 bits do AxonPL");
+                    throw err(t, Messages.pick("inteiro literal fora do intervalo de 64 bits do AxonPL", "integer literal outside the 64-bit range of AxonPL"));
                 }
                 return new Const(t.value).at(t.line, t.col);
             case FLOAT:
@@ -499,15 +500,15 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
                     return new Const(NoneType.NONE).at(t.line, t.col);
                 }
                 if (t.text.equals(":=")) {
-                    throw unsupported(t, "o operador walrus (:=)");
+                    throw unsupported(t, Messages.pick("o operador walrus (:=)", "the walrus operator (:=)"));
                 }
-                throw err(t, "sintaxe invalida: '" + t.text + "' inesperado");
+                throw err(t, Messages.pick("sintaxe invalida: '", "invalid syntax: unexpected '") + t.text + Messages.pick("' inesperado", "'"));
             case NEWLINE:
-                throw err(t, "sintaxe invalida: a expressao esta incompleta");
+                throw err(t, Messages.pick("sintaxe invalida: a expressao esta incompleta", "invalid syntax: the expression is incomplete"));
             case EOF:
-                throw err(t, "sintaxe invalida: fim inesperado do programa");
+                throw err(t, Messages.pick("sintaxe invalida: fim inesperado do programa", "invalid syntax: unexpected end of program"));
             default:
-                throw err(t, "sintaxe invalida");
+                throw err(t, Messages.pick("sintaxe invalida", "invalid syntax"));
         }
     }
 
@@ -523,7 +524,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
                 next();
                 return new Const(NoneType.NONE).at(t.line, t.col);
             case "yield":
-                throw unsupported(t, "yield (geradores)");
+                throw unsupported(t, Messages.pick("yield (geradores)", "yield (generators)"));
             case "await":
             case "async":
                 throw unsupported(t, "async/await");
@@ -533,7 +534,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
                 break;
         }
         if (RESERVADAS.contains(t.text)) {
-            throw err(t, "a palavra reservada '" + t.text + "' nao pode ser usada aqui");
+            throw err(t, Messages.pick("a palavra reservada '", "the reserved word '") + t.text + Messages.pick("' nao pode ser usada aqui", "' cannot be used here"));
         }
         next();
         return newName(t.text, t);
@@ -554,7 +555,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
             anyStr |= !p.bytes;
         }
         if (anyBytes && anyStr) {
-            throw err(first, "nao e possivel misturar literais bytes e str");
+            throw err(first, Messages.pick("nao e possivel misturar literais bytes e str", "cannot mix bytes and str literals"));
         }
         if (anyBytes) {
             StringBuilder sb = new StringBuilder();
@@ -587,20 +588,20 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
             return new Const(PyTuple.VAZIA).at(t.line, t.col);
         }
         if (isName("yield")) {
-            throw unsupported(peek(), "yield (geradores)");
+            throw unsupported(peek(), Messages.pick("yield (geradores)", "yield (generators)"));
         }
         int refMark = cur.refs.size();
         int childMark = cur.children.size();
         Expr first = starOrExpr();
         if (isName("for")) {
             Expr g = compTail('l', null, first, refMark, childMark, t);
-            expectOp(")", "para fechar a expressao geradora");
+            expectOp(")", Messages.pick("para fechar a expressao geradora", "to close the generator expression"));
             return g;
         }
         if (isOp(")")) {
             next();
             if (first instanceof Starred) {
-                throw err(t, "desempacotamento * nao pode ser usado sozinho entre parenteses");
+                throw err(t, Messages.pick("desempacotamento * nao pode ser usado sozinho entre parenteses", "* unpacking cannot be used alone inside parentheses"));
             }
             return first;
         }
@@ -612,7 +613,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
             }
             items.add(starOrExpr());
         }
-        expectOp(")", "para fechar a tupla");
+        expectOp(")", Messages.pick("para fechar a tupla", "to close the tuple"));
         return new SeqLit('t', items.toArray(new Expr[0])).at(t.line, t.col);
     }
 
@@ -626,7 +627,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
         Expr first = starOrExpr();
         if (isName("for")) {
             Expr c = compTail('l', null, first, refMark, childMark, t);
-            expectOp("]", "para fechar a compreensao de lista");
+            expectOp("]", Messages.pick("para fechar a compreensao de lista", "to close the list comprehension"));
             return c;
         }
         List<Expr> items = new ArrayList<>();
@@ -637,7 +638,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
             }
             items.add(starOrExpr());
         }
-        expectOp("]", "para fechar a lista");
+        expectOp("]", Messages.pick("para fechar a lista", "to close the list"));
         return new SeqLit('l', items.toArray(new Expr[0])).at(t.line, t.col);
     }
 
@@ -657,7 +658,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
             Expr val = expression();
             if (isName("for")) {
                 Expr c = compTail('d', first, val, refMark, childMark, t);
-                expectOp("}", "para fechar a compreensao de dict");
+                expectOp("}", Messages.pick("para fechar a compreensao de dict", "to close the dict comprehension"));
                 return c;
             }
             List<Expr> ks = new ArrayList<>();
@@ -667,12 +668,12 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
             if (acceptOp(",")) {
                 return dictRest(t, ks, vs);
             }
-            expectOp("}", "para fechar o dict");
+            expectOp("}", Messages.pick("para fechar o dict", "to close the dict"));
             return new DictLit(ks.toArray(new Expr[0]), vs.toArray(new Expr[0])).at(t.line, t.col);
         }
         if (isName("for")) {
             Expr c = compTail('s', null, first, refMark, childMark, t);
-            expectOp("}", "para fechar a compreensao de set");
+            expectOp("}", Messages.pick("para fechar a compreensao de set", "to close the set comprehension"));
             return c;
         }
         List<Expr> items = new ArrayList<>();
@@ -683,7 +684,7 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
             }
             items.add(starOrExpr());
         }
-        expectOp("}", "para fechar o set");
+        expectOp("}", Messages.pick("para fechar o set", "to close the set"));
         return new SeqLit('s', items.toArray(new Expr[0])).at(t.line, t.col);
     }
 
@@ -694,14 +695,14 @@ abstract class ExprParser extends ScopeParser implements FStrings.ExprSource {
                 vs.add(bitOr());
             } else {
                 ks.add(expression());
-                expectOp(":", "entre a chave e o valor do dict");
+                expectOp(":", Messages.pick("entre a chave e o valor do dict", "between the dict key and value"));
                 vs.add(expression());
             }
             if (!acceptOp(",")) {
                 break;
             }
         }
-        expectOp("}", "para fechar o dict");
+        expectOp("}", Messages.pick("para fechar o dict", "to close the dict"));
         return new DictLit(ks.toArray(new Expr[0]), vs.toArray(new Expr[0])).at(t.line, t.col);
     }
 }

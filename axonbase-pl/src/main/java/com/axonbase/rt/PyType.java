@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import java.util.Map;
 import java.util.function.Predicate;
 
@@ -39,12 +40,12 @@ public final class PyType extends PyCallable {
     public Object call(Frame caller, Object[] args, Map<String, Object> kw) {
         if (exc) {
             if (kw != null && !kw.isEmpty()) {
-                throw Errors.type(name + "() nao aceita argumentos nomeados");
+                throw Errors.type(name + Messages.pick("() nao aceita argumentos nomeados", "() takes no keyword arguments"));
             }
             return new PyException(this, args);
         }
         if (ctor == null) {
-            throw Errors.type("o tipo '" + name + "' nao pode ser instanciado");
+            throw Errors.type(Messages.pick("o tipo '", "type '") + name + Messages.pick("' nao pode ser instanciado", "' cannot be instantiated"));
         }
         return ctor.call(caller, args, kw);
     }

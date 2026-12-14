@@ -44,7 +44,7 @@ public class DatabaseLinkClient {
         // todo envio passa por aqui, inclusive os da SAGA: nada aninhado nem com efeito sai com a credencial da ligação
         Optional<String> refused = LinkPayload.refusal(axonql);
         if (refused.isPresent()) {
-            throw new IllegalStateException("comando não aceito num DATABASE LINK: " + refused.get());
+            throw new IllegalStateException(Messages.pick("comando não aceito num DATABASE LINK: ", "command not accepted on a DATABASE LINK: ") + refused.get());
         }
         HttpClient client = httpClient(def);
         // Antes de pedir o token: a própria autenticação já é uma chamada para fora.

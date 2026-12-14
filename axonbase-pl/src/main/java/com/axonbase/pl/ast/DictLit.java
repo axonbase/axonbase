@@ -1,5 +1,6 @@
 package com.axonbase.pl.ast;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.rt.Errors;
 import com.axonbase.pl.rt.Frame;
 import com.axonbase.pl.rt.PyDict;
@@ -23,7 +24,7 @@ public final class DictLit extends Expr {
             if (keys[i] == null) {
                 Object m = vals[i].eval(f);
                 if (!(m instanceof PyDict md)) {
-                    throw Errors.type("o objeto do tipo '" + Types.nomeDe(m) + "' nao e um mapeamento para **");
+                    throw Errors.type(Messages.pick("o objeto do tipo '", "object of type '") + Types.nomeDe(m) + Messages.pick("' nao e um mapeamento para **", "' is not a mapping for **"));
                 }
                 for (Map.Entry<Object, Object> e : md.m.entrySet()) {
                     d.m.put(e.getKey(), e.getValue());

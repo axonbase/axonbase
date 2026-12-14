@@ -1,5 +1,6 @@
 package com.axonbase.parser;
 
+import com.axonbase.common.Messages;
 import com.axonbase.parser.ast.Query;
 
 /** Punto de entrada da AxonQL: parsear e renderizar consultas. */
@@ -24,7 +25,7 @@ public final class AxonQl {
     public static String requireSingle(String sql, Class<? extends com.axonbase.parser.ast.Statement> expected) {
         var statements = Parser.parse(sql).statements();
         if (statements.size() != 1 || !expected.isInstance(statements.get(0))) {
-            throw new IllegalArgumentException("o texto montado precisa ser uma única sentença "
+            throw new IllegalArgumentException(Messages.pick("o texto montado precisa ser uma única sentença ", "the assembled text must be a single statement ")
                 + expected.getSimpleName());
         }
         return sql;

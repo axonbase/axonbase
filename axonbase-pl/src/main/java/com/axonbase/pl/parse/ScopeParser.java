@@ -1,5 +1,6 @@
 package com.axonbase.pl.parse;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlSyntaxError;
 import com.axonbase.pl.ast.Attribute;
 import com.axonbase.pl.ast.BinOp;
@@ -85,7 +86,7 @@ abstract class ScopeParser extends ParserBase {
             cur = cs;
             Expr targetExpr = forTargets();
             Target target = toTarget(targetExpr);
-            expectName("in", "na compreensao");
+            expectName("in", Messages.pick("na compreensao", "in the comprehension"));
             Expr iter;
             if (firstClause) {
                 cur = parent;
@@ -126,7 +127,7 @@ abstract class ScopeParser extends ParserBase {
     protected final Expr lambda() {
         Token t = next();
         Params ps = params(":", false);
-        expectOp(":", "depois dos parametros do lambda");
+        expectOp(":", Messages.pick("depois dos parametros do lambda", "after the lambda parameters"));
         FunctionCode code = newCode("<lambda>", t.line);
         Scope parent = cur;
         Scope s = new Scope(parent, false, code);
@@ -183,7 +184,7 @@ abstract class ScopeParser extends ParserBase {
                 next();
             } else if (t.isOp("**")) {
                 next();
-                ps.varkw = ident("depois de '**'");
+                ps.varkw = ident(Messages.pick("depois de '**'", "after '**'"));
                 ps.order.add(ps.varkw);
                 ps.kinds.add("kwargs");
                 ps.annotations.add(annotations ? annotation() : null);
@@ -192,14 +193,14 @@ abstract class ScopeParser extends ParserBase {
                 next();
                 starSeen = true;
                 if (peek().type == T.NAME && !RESERVADAS.contains(peek().text)) {
-                    ps.varargs = ident("depois de '*'");
+                    ps.varargs = ident(Messages.pick("depois de '*'", "after '*'"));
                     ps.order.add(ps.varargs);
                     ps.kinds.add("args");
                     ps.annotations.add(annotations ? annotation() : null);
                     ps.defaultTexts.add(null);
                 }
             } else {
-                String n = ident("como parametro");
+                String n = ident(Messages.pick("como parametro", "as a parameter"));
                 String ann = annotations ? annotation() : null;
                 Expr def = null;
                 String defText = null;
@@ -221,7 +222,7 @@ abstract class ScopeParser extends ParserBase {
                     if (def != null) {
                         ps.posDefaults.add(def);
                     } else if (!ps.posDefaults.isEmpty()) {
-                        throw err(t, "parametro sem valor padrao depois de parametro com valor padrao");
+                        throw err(t, Messages.pick("parametro sem valor padrao depois de parametro com valor padrao", "a parameter without a default follows a parameter with a default"));
                     }
                 }
             }
@@ -269,7 +270,7 @@ abstract class ScopeParser extends ParserBase {
                 Expr it = sl.items[k];
                 if (it instanceof Starred st) {
                     if (star >= 0) {
-                        throw new PlSyntaxError(e.line, e.col, "so e permitido um alvo com * na atribuicao", "");
+                        throw new PlSyntaxError(e.line, e.col, Messages.pick("so e permitido um alvo com * na atribuicao", "only one starred target is allowed in an assignment"), "");
                     }
                     star = k;
                     items[k] = toTarget(st.e);
@@ -281,6 +282,6 @@ abstract class ScopeParser extends ParserBase {
         }
         Token t = toks.get(Math.max(0, i - 1));
         throw Lexer.erro(src, e.line > 0 ? e.line : t.line, e.col > 0 ? e.col : t.col,
-                "nao e possivel atribuir a esta expressao");
+                Messages.pick("nao e possivel atribuir a esta expressao", "cannot assign to this expression"));
     }
 }

@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlDebugHook;
 import com.axonbase.pl.PlHost;
 import com.axonbase.pl.PlLimitError;
@@ -53,7 +54,7 @@ public final class Ctx {
     private void slow() {
         if (steps > maxSteps) {
             throw Errors.limite(PlLimitError.Tipo.PASSOS,
-                    "limite de passos excedido (" + maxSteps + " passos de execucao)");
+                    Messages.pick("limite de passos excedido (", "step limit exceeded (") + maxSteps + Messages.pick(" passos de execucao)", " execution steps)"));
         }
         checkTempo();
         nextCheck = Math.min(steps + 256, maxSteps + 1);
@@ -62,10 +63,10 @@ public final class Ctx {
     /** Verifica cancelamento e prazo. */
     public void checkTempo() {
         if (lim.cancelado()) {
-            throw Errors.limite(PlLimitError.Tipo.CANCELADO, "execucao cancelada");
+            throw Errors.limite(PlLimitError.Tipo.CANCELADO, Messages.pick("execucao cancelada", "execution cancelled"));
         }
         if (deadline != 0 && System.nanoTime() - deadline - lim.creditoNanos() > 0) {
-            throw Errors.limite(PlLimitError.Tipo.TEMPO, "prazo de execucao excedido");
+            throw Errors.limite(PlLimitError.Tipo.TEMPO, Messages.pick("prazo de execucao excedido", "execution deadline exceeded"));
         }
     }
 
@@ -73,7 +74,7 @@ public final class Ctx {
     public void checkElems(long n) {
         if (n > maxElems) {
             throw Errors.limite(PlLimitError.Tipo.MEMORIA,
-                    "colecao com " + n + " elementos excede o limite de " + maxElems);
+                    Messages.pick("colecao com ", "collection with ") + n + Messages.pick(" elementos excede o limite de ", " elements exceeds the limit of ") + maxElems);
         }
     }
 
@@ -81,7 +82,7 @@ public final class Ctx {
     public void checkStr(long n) {
         if (n > maxStr) {
             throw Errors.limite(PlLimitError.Tipo.MEMORIA,
-                    "string com " + n + " caracteres excede o limite de " + maxStr);
+                    Messages.pick("string com ", "string with ") + n + Messages.pick(" caracteres excede o limite de ", " characters exceeds the limit of ") + maxStr);
         }
     }
 
@@ -90,7 +91,7 @@ public final class Ctx {
         mem += bytes;
         if (mem > maxMem) {
             throw Errors.limite(PlLimitError.Tipo.MEMORIA,
-                    "estimativa de memoria excede " + maxMem + " bytes");
+                    Messages.pick("estimativa de memoria excede ", "estimated memory exceeds ") + maxMem + " bytes");
         }
     }
 }

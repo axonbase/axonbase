@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import com.axonbase.value.AxonValue;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -72,7 +73,7 @@ public final class Ops {
 
     public static void checkHashable(Object k) {
         if (k instanceof PyList || k instanceof PyDict || (k instanceof PySet s && !s.frozen)) {
-            throw Errors.type("tipo nao hashable: '" + Types.nomeDe(k) + "'");
+            throw Errors.type(Messages.pick("tipo nao hashable: '", "unhashable type: '") + Types.nomeDe(k) + "'");
         }
         if (k instanceof PyTuple t) {
             for (Object x : t.a) {
@@ -88,7 +89,7 @@ public final class Ops {
         if (o instanceof Boolean b) {
             return b ? 1 : 0;
         }
-        throw Errors.type("era esperado um inteiro, mas recebeu '" + Types.nomeDe(o) + "'");
+        throw Errors.type(Messages.pick("era esperado um inteiro, mas recebeu '", "expected an integer, but got '") + Types.nomeDe(o) + "'");
     }
 
     /** Converte para indice inteiro (list[x], range, ...). */
@@ -99,7 +100,7 @@ public final class Ops {
         if (o instanceof Boolean b) {
             return b ? 1 : 0;
         }
-        throw Errors.type("os indices devem ser inteiros, nao '" + Types.nomeDe(o) + "'");
+        throw Errors.type(Messages.pick("os indices devem ser inteiros, nao '", "indices must be integers, not '") + Types.nomeDe(o) + "'");
     }
 
     public static double toDouble(Object o) {
@@ -115,7 +116,7 @@ public final class Ops {
         if (o instanceof BigDecimal d) {
             return d.doubleValue();
         }
-        throw Errors.type("era esperado um numero, mas recebeu '" + Types.nomeDe(o) + "'");
+        throw Errors.type(Messages.pick("era esperado um numero, mas recebeu '", "expected a number, but got '") + Types.nomeDe(o) + "'");
     }
 
     public static boolean isNum(Object o) {
@@ -235,8 +236,8 @@ public final class Ops {
         if (a instanceof PyBytes x && b instanceof PyBytes y) {
             return Integer.signum(java.util.Arrays.compare(x.b, y.b));
         }
-        throw Errors.type("'" + CMPSYM[op] + "' nao e suportado entre instancias de '" + Types.nomeDe(a)
-                + "' e '" + Types.nomeDe(b) + "'");
+        throw Errors.type("'" + CMPSYM[op] + Messages.pick("' nao e suportado entre instancias de '", "' is not supported between instances of '") + Types.nomeDe(a)
+                + Messages.pick("' e '", "' and '") + Types.nomeDe(b) + "'");
     }
 
     private static int seqCmp(Object[] x, Object[] y, int op) {
@@ -396,7 +397,7 @@ public final class Ops {
         }
         if (container instanceof String s) {
             if (!(item instanceof String t)) {
-                throw Errors.type("'in <string>' exige uma string como operando esquerdo, nao '" + Types.nomeDe(item) + "'");
+                throw Errors.type(Messages.pick("'in <string>' exige uma string como operando esquerdo, nao '", "'in <string>' requires a string as left operand, not '") + Types.nomeDe(item) + "'");
             }
             return s.contains(t);
         }
@@ -459,16 +460,25 @@ public final class Ops {
     private static long norm(long i, int len, String what) {
         long j = i < 0 ? i + len : i;
         if (j < 0 || j >= len) {
-            throw Errors.index("indice de " + what + " fora do intervalo");
+            throw Errors.index(Messages.pick("indice de ", "") + Messages.pick(what, english(what)) + Messages.pick(" fora do intervalo", " index out of range"));
         }
         return j;
+    }
+
+    /** Traduz o nome do tipo só quando o erro acontece, fora do caminho de cada acesso. */
+    private static String english(String what) {
+        return switch (what) {
+            case "lista" -> "list";
+            case "tupla" -> "tuple";
+            default -> what;
+        };
     }
 
     /** Resolve a fatia: {inicio, fim, passo, quantidade}. */
     public static long[] sliceIdx(PySlice s, int len) {
         long step = s.step instanceof NoneType ? 1 : index(s.step);
         if (step == 0) {
-            throw Errors.value("o passo da fatia nao pode ser zero");
+            throw Errors.value(Messages.pick("o passo da fatia nao pode ser zero", "slice step cannot be zero"));
         }
         long lo;
         long hi;
@@ -508,7 +518,7 @@ public final class Ops {
             if (k instanceof Long i) {
                 long j = i < 0 ? i + l.a.size() : i;
                 if (j < 0 || j >= l.a.size()) {
-                    throw Errors.index("indice de lista fora do intervalo");
+                    throw Errors.index(Messages.pick("indice de lista fora do intervalo", "list index out of range"));
                 }
                 return l.a.get((int) j);
             }
@@ -557,7 +567,7 @@ public final class Ops {
         }
         if (o instanceof PyRange r) {
             if (k instanceof PySlice) {
-                throw Errors.type("fatias de range nao sao suportadas no AxonPL");
+                throw Errors.type(Messages.pick("fatias de range nao sao suportadas no AxonPL", "range slices are not supported in AxonPL"));
             }
             return r.at(norm(index(k), (int) Math.min(r.size(), Integer.MAX_VALUE), "range"));
         }
@@ -572,7 +582,7 @@ public final class Ops {
             }
             return (long) (b.b[(int) norm(index(k), b.b.length, "bytes")] & 0xff);
         }
-        throw Errors.type("o objeto do tipo '" + Types.nomeDe(o) + "' nao permite acesso por indice");
+        throw Errors.type(Messages.pick("o objeto do tipo '", "object of type '") + Types.nomeDe(o) + Messages.pick("' nao permite acesso por indice", "' is not subscriptable"));
     }
 
     public static void setitem(Frame f, Object o, Object k, Object v) {
@@ -588,8 +598,8 @@ public final class Ops {
                     l.a.addAll((int) lo, items);
                 } else {
                     if (items.size() != r[3]) {
-                        throw Errors.value("tentativa de atribuir sequencia de tamanho " + items.size()
-                                + " a fatia estendida de tamanho " + r[3]);
+                        throw Errors.value(Messages.pick("tentativa de atribuir sequencia de tamanho ", "attempt to assign a sequence of size ") + items.size()
+                                + Messages.pick(" a fatia estendida de tamanho ", " to an extended slice of size ") + r[3]);
                     }
                     for (int i = 0; i < r[3]; i++) {
                         l.a.set((int) (r[0] + i * r[2]), items.get(i));
@@ -608,7 +618,7 @@ public final class Ops {
             d.m.put(k, v);
             return;
         }
-        throw Errors.type("o objeto do tipo '" + Types.nomeDe(o) + "' nao permite atribuicao por indice");
+        throw Errors.type(Messages.pick("o objeto do tipo '", "object of type '") + Types.nomeDe(o) + Messages.pick("' nao permite atribuicao por indice", "' does not support item assignment"));
     }
 
     public static void delitem(Frame f, Object o, Object k) {
@@ -641,7 +651,7 @@ public final class Ops {
             }
             return;
         }
-        throw Errors.type("o objeto do tipo '" + Types.nomeDe(o) + "' nao permite remover itens");
+        throw Errors.type(Messages.pick("o objeto do tipo '", "object of type '") + Types.nomeDe(o) + Messages.pick("' nao permite remover itens", "' does not support item deletion"));
     }
 
     public static long len(Object o) {
@@ -667,7 +677,7 @@ public final class Ops {
         if (o instanceof PyBytes b) {
             return b.b.length;
         }
-        throw Errors.type("o objeto do tipo '" + Types.nomeDe(o) + "' nao tem len()");
+        throw Errors.type(Messages.pick("o objeto do tipo '", "object of type '") + Types.nomeDe(o) + Messages.pick("' nao tem len()", "' has no len()"));
     }
 
     // ------------------------------------------------------------------ iteracao
@@ -750,7 +760,7 @@ public final class Ops {
                 }
             };
         }
-        throw Errors.type("o objeto do tipo '" + Types.nomeDe(o) + "' nao e iteravel");
+        throw Errors.type(Messages.pick("o objeto do tipo '", "object of type '") + Types.nomeDe(o) + Messages.pick("' nao e iteravel", "' is not iterable"));
     }
 
     /** Materializa um iteravel como lista Java, respeitando limites. */

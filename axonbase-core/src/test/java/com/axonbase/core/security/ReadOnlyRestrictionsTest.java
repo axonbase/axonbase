@@ -127,7 +127,10 @@ class ReadOnlyRestrictionsTest {
     void citarBancoInexistenteNaoCriaBanco(String sql) {
         Datastore ds = ds();
 
-        assertDoesNotThrow(() -> ds.execute(sql, cappedRoot("app", "main"), null), sql);
+        // o nome também pode ser o de um DATABASE LINK que não existe: a leitura falha em vez de vir vazia
+        RuntimeException refused = assertThrows(RuntimeException.class,
+            () -> ds.execute(sql, cappedRoot("app", "main"), null), sql);
+        assertTrue(refused.getMessage().contains("database link não encontrado: fantasmadb"), refused.getMessage());
 
         assertNull(ds.findDatabase("app", "fantasmadb"));
     }

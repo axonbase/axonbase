@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import com.axonbase.value.AxonValue;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -32,7 +33,7 @@ public final class MiscMethods {
         DEC.put("quantize", (f, x, a, kw) -> {
             Args.n("Decimal.quantize", a, 1, 1);
             if (!(a[0] instanceof BigDecimal e)) {
-                throw Errors.type("quantize() espera um Decimal");
+                throw Errors.type(Messages.pick("quantize() espera um Decimal", "quantize() expects a Decimal"));
             }
             return ((BigDecimal) x).setScale(e.scale(), RoundingMode.HALF_EVEN);
         });

@@ -1,5 +1,6 @@
 package com.axonbase.pl;
 
+import com.axonbase.common.Messages;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -49,10 +50,10 @@ public abstract class PlError extends RuntimeException {
 
     /** Traceback formatado em texto, no estilo do Python. */
     public String tracebackTexto() {
-        StringBuilder sb = new StringBuilder("Traceback (chamada mais recente por ultimo):\n");
+        StringBuilder sb = new StringBuilder(Messages.pick("Traceback (chamada mais recente por ultimo):\n", "Traceback (most recent call last):\n"));
         for (PlTraceFrame q : traceback()) {
-            sb.append("  Arquivo \"").append(q.programa()).append("\", linha ").append(q.linha())
-                    .append(", coluna ").append(q.coluna()).append(", em ").append(q.funcao()).append('\n');
+            sb.append(Messages.pick("  Arquivo \"", "  File \"")).append(q.programa()).append(Messages.pick("\", linha ", "\", line ")).append(q.linha())
+                    .append(Messages.pick(", coluna ", ", column ")).append(q.coluna()).append(Messages.pick(", em ", ", in ")).append(q.funcao()).append('\n');
         }
         return sb.append(tipo).append(": ").append(mensagem).toString();
     }

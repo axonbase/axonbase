@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlCallable;
 import com.axonbase.value.AxonValue;
 import java.math.BigDecimal;
@@ -51,19 +52,19 @@ public final class Attrs {
 
     public static Object getattr(Frame f, Object o, String name) {
         if (name.length() > 4 && name.startsWith("__") && name.endsWith("__")) {
-            throw Errors.attr("o atributo especial '" + name + "' nao esta disponivel no AxonPL");
+            throw Errors.attr(Messages.pick("o atributo especial '", "the special attribute '") + name + Messages.pick("' nao esta disponivel no AxonPL", "' is not available in AxonPL"));
         }
         if (o instanceof PyModule m) {
             Object v = m.attrs.get(name);
             if (v == null) {
-                throw Errors.attr("o modulo '" + m.nome + "' nao tem o atributo '" + name + "'");
+                throw Errors.attr(Messages.pick("o modulo '", "module '") + m.nome + Messages.pick("' nao tem o atributo '", "' has no attribute '") + name + "'");
             }
             return v;
         }
         if (o instanceof HostModule h) {
             Object r = f.ctx.host == null ? null : f.ctx.host.attr(h.nome, name);
             if (r == null) {
-                throw Errors.attr("o modulo '" + h.nome + "' nao tem o atributo '" + name + "'");
+                throw Errors.attr(Messages.pick("o modulo '", "module '") + h.nome + Messages.pick("' nao tem o atributo '", "' has no attribute '") + name + "'");
             }
             if (r instanceof PlCallable c) {
                 return new HostFn(c, h.nome, name);
@@ -71,7 +72,7 @@ public final class Attrs {
             if (r instanceof AxonValue v) {
                 return Convert.deAxon(v);
             }
-            throw Errors.type("o host devolveu um atributo de tipo invalido para " + h.nome + "." + name);
+            throw Errors.type(Messages.pick("o host devolveu um atributo de tipo invalido para ", "the host returned an attribute of an invalid type for ") + h.nome + "." + name);
         }
         if (o instanceof PyException e && name.equals("args")) {
             return new PyTuple(e.args.clone());
@@ -114,6 +115,6 @@ public final class Attrs {
         if (m != null) {
             return new BoundMethod(o, m, name);
         }
-        throw Errors.attr("o objeto do tipo '" + Types.nomeDe(o) + "' nao tem o atributo '" + name + "'");
+        throw Errors.attr(Messages.pick("o objeto do tipo '", "object of type '") + Types.nomeDe(o) + Messages.pick("' nao tem o atributo '", "' has no attribute '") + name + "'");
     }
 }

@@ -1,5 +1,6 @@
 package com.axonbase.pl.parse;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlSyntaxError;
 import com.axonbase.pl.ast.Const;
 import com.axonbase.pl.ast.Expr;
@@ -44,7 +45,7 @@ final class FStrings {
                     i += 2;
                     continue;
                 }
-                throw es.error(tok, "'}' solto na f-string (use '}}' para um '}' literal)");
+                throw es.error(tok, Messages.pick("'}' solto na f-string (use '}}' para um '}' literal)", "single '}' in f-string (use '}}' for a literal '}')"));
             } else {
                 if (c == '\\' && i + 1 < n && !raw) {
                     lit.append(c).append(body.charAt(i + 1));
@@ -100,7 +101,7 @@ final class FStrings {
             j++;
         }
         if (exprEnd < 0) {
-            throw es.error(tok, "f-string com '{' sem fechamento");
+            throw es.error(tok, Messages.pick("f-string com '{' sem fechamento", "f-string with an unclosed '{'"));
         }
         String text = body.substring(start, exprEnd);
         boolean debug = false;
@@ -112,7 +113,7 @@ final class FStrings {
             out.add(new Const(trimmed));
         }
         if (text.isBlank()) {
-            throw es.error(tok, "expressao vazia dentro de '{}' na f-string");
+            throw es.error(tok, Messages.pick("expressao vazia dentro de '{}' na f-string", "empty expression inside '{}' in f-string"));
         }
         Expr e = es.parseExpr(text, tok);
         char conv = 0;
@@ -120,11 +121,11 @@ final class FStrings {
         j = exprEnd;
         if (j < n && body.charAt(j) == '!') {
             if (j + 1 >= n) {
-                throw es.error(tok, "f-string incompleta depois de '!'");
+                throw es.error(tok, Messages.pick("f-string incompleta depois de '!'", "incomplete f-string after '!'"));
             }
             conv = body.charAt(j + 1);
             if (conv != 'r' && conv != 's' && conv != 'a') {
-                throw es.error(tok, "conversao invalida na f-string: use !r, !s ou !a");
+                throw es.error(tok, Messages.pick("conversao invalida na f-string: use !r, !s ou !a", "invalid conversion in f-string: use !r, !s or !a"));
             }
             j += 2;
         }
@@ -144,7 +145,7 @@ final class FStrings {
                 k++;
             }
             if (k >= n) {
-                throw es.error(tok, "f-string com '{' sem fechamento");
+                throw es.error(tok, Messages.pick("f-string com '{' sem fechamento", "f-string with an unclosed '{'"));
             }
             List<Expr> sp = new ArrayList<>();
             parse(body.substring(j + 1, k), true, tok, es, sp);
@@ -152,7 +153,7 @@ final class FStrings {
             j = k;
         }
         if (j >= n || body.charAt(j) != '}') {
-            throw es.error(tok, "f-string com '{' sem fechamento");
+            throw es.error(tok, Messages.pick("f-string com '{' sem fechamento", "f-string with an unclosed '{'"));
         }
         if (debug && conv == 0 && spec == null) {
             conv = 'r';

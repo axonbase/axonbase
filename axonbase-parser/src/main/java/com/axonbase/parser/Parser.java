@@ -1651,8 +1651,8 @@ public final class Parser {
             case "cos", "cosine" -> "cosine";
             case "euclid", "euclidean", "l2" -> "euclidean";
             case "manhattan", "l1" -> "manhattan";
-            default -> throw error("distância desconhecida no índice HNSW: " + name
-                + " (use cosine, euclidean ou manhattan)");
+            default -> throw error(Messages.pick("distância desconhecida no índice HNSW: ", "unknown distance in the HNSW index: ") + name
+                + Messages.pick(" (use cosine, euclidean ou manhattan)", " (use cosine, euclidean or manhattan)"));
         };
     }
 
@@ -1707,10 +1707,10 @@ public final class Parser {
             }
         }
         if (provider == null || !provider.equals("http")) {
-            throw error("DEFINE EMBEDDING exige PROVIDER http (o único provedor suportado)");
+            throw error(Messages.pick("DEFINE EMBEDDING exige PROVIDER http (o único provedor suportado)", "DEFINE EMBEDDING requires PROVIDER http (the only supported provider)"));
         }
         if (url == null || model == null || dimension == null || dimension < 1) {
-            throw error("DEFINE EMBEDDING exige URL, MODEL e DIMENSION (inteiro maior que zero)");
+            throw error(Messages.pick("DEFINE EMBEDDING exige URL, MODEL e DIMENSION (inteiro maior que zero)", "DEFINE EMBEDDING requires URL, MODEL and DIMENSION (an integer greater than zero)"));
         }
         return new Statement.DefineEmbedding(name, provider, url, model, dimension, keyEnv, timeout, batch,
             documentPrefix, queryPrefix, sendDimension, authHeader);
@@ -1783,7 +1783,7 @@ public final class Parser {
             if (matchWord("definer")) {
                 definer = true;
             } else if (!matchWord("invoker")) {
-                throw error(Messages.get("parser_expected_keyword", "DEFINER ou INVOKER", peek().start()));
+                throw error(Messages.get("parser_expected_keyword", Messages.pick("DEFINER ou INVOKER", "DEFINER or INVOKER"), peek().start()));
             }
         }
         expectKeyword("as");

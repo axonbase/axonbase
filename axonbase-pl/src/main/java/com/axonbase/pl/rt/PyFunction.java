@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlError;
 import com.axonbase.pl.PlLimitError;
 import com.axonbase.pl.PlTraceFrame;
@@ -42,7 +43,7 @@ public final class PyFunction extends PyCallable {
                 miss.add("'" + code.kwonlyNames[j] + "'");
             }
         }
-        return Errors.type(code.name + "() faltam argumentos obrigatorios: " + String.join(", ", miss));
+        return Errors.type(code.name + Messages.pick("() faltam argumentos obrigatorios: ", "() is missing required arguments: ") + String.join(", ", miss));
     }
 
     private void bind(Object[] slots, Object[] args, Map<String, Object> kw) {
@@ -62,15 +63,15 @@ public final class PyFunction extends PyCallable {
                 return;
             }
             if (n > np) {
-                throw Errors.type(code.name + "() recebeu " + n + " argumentos posicionais, mas aceita " + np);
+                throw Errors.type(code.name + Messages.pick("() recebeu ", "() got ") + n + Messages.pick(" argumentos posicionais, mas aceita ", " positional arguments, but accepts ") + np);
             }
-            throw Errors.type(code.name + "() faltam argumentos obrigatorios (recebeu " + n + ", precisa de pelo menos "
+            throw Errors.type(code.name + Messages.pick("() faltam argumentos obrigatorios (recebeu ", "() is missing required arguments (got ") + n + Messages.pick(", precisa de pelo menos ", ", needs at least ")
                     + firstDef + ")");
         }
         System.arraycopy(args, 0, slots, 0, Math.min(n, np));
         if (n > np) {
             if (code.varargsSlot < 0) {
-                throw Errors.type(code.name + "() recebeu " + n + " argumentos posicionais, mas aceita " + np);
+                throw Errors.type(code.name + Messages.pick("() recebeu ", "() got ") + n + Messages.pick(" argumentos posicionais, mas aceita ", " positional arguments, but accepts ") + np);
             }
             Object[] rest = new Object[n - np];
             System.arraycopy(args, np, rest, 0, rest.length);
@@ -84,13 +85,13 @@ public final class PyFunction extends PyCallable {
                 Integer idx = code.paramIndex.get(e.getKey());
                 if (idx != null) {
                     if (slots[idx] != null) {
-                        throw Errors.type(code.name + "() recebeu varios valores para o argumento '" + e.getKey() + "'");
+                        throw Errors.type(code.name + Messages.pick("() recebeu varios valores para o argumento '", "() got multiple values for argument '") + e.getKey() + "'");
                     }
                     slots[idx] = e.getValue();
                 } else if (extra != null) {
                     extra.m.put(e.getKey(), e.getValue());
                 } else {
-                    throw Errors.type(code.name + "() recebeu um argumento nomeado inesperado '" + e.getKey() + "'");
+                    throw Errors.type(code.name + Messages.pick("() recebeu um argumento nomeado inesperado '", "() got an unexpected keyword argument '") + e.getKey() + "'");
                 }
             }
         }
@@ -123,7 +124,7 @@ public final class PyFunction extends PyCallable {
         Ctx ctx = caller.ctx;
         if (ctx.depth >= ctx.maxDepth) {
             throw Errors.limite(PlLimitError.Tipo.PROFUNDIDADE,
-                    "profundidade maxima de chamadas excedida (" + ctx.maxDepth + ")");
+                    Messages.pick("profundidade maxima de chamadas excedida (", "maximum call depth exceeded (") + ctx.maxDepth + ")");
         }
         Object[] slots = new Object[code.nslots];
         bind(slots, args, kw);
@@ -164,7 +165,7 @@ public final class PyFunction extends PyCallable {
             throw e;
         } catch (StackOverflowError so) {
             PlLimitError e = Errors.limite(PlLimitError.Tipo.PROFUNDIDADE,
-                    "pilha de execucao esgotada (recursao funda demais)");
+                    Messages.pick("pilha de execucao esgotada (recursao funda demais)", "maximum recursion depth exceeded"));
             e.registrarQuadro(new PlTraceFrame(code.name, mod.programa, fr.linha(), fr.coluna()));
             throw e;
         } finally {

@@ -1,5 +1,6 @@
 package com.axonbase.pl.lex;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlSyntaxError;
 import com.axonbase.pl.lex.Token.T;
 import java.math.BigInteger;
@@ -83,7 +84,7 @@ public final class Lexer {
                     continue;
                 }
                 if (tab) {
-                    throw err(line, 1, "tabulacao na indentacao nao e permitida no AxonPL: use apenas espacos");
+                    throw err(line, 1, Messages.pick("tabulacao na indentacao nao e permitida no AxonPL: use apenas espacos", "tabs are not allowed in indentation in AxonPL: use spaces only"));
                 }
                 int top = indents.peek();
                 pos = p;
@@ -96,7 +97,7 @@ public final class Lexer {
                         add(T.DEDENT, "", null, line, 1, pos, false, false, false);
                     }
                     if (cols != indents.peek()) {
-                        throw err(line, 1, "indentacao inconsistente: o recuo nao coincide com nenhum nivel anterior");
+                        throw err(line, 1, Messages.pick("indentacao inconsistente: o recuo nao coincide com nenhum nivel anterior", "inconsistent indentation: it does not match any outer level"));
                     }
                 }
                 atStart = false;
@@ -136,7 +137,7 @@ public final class Lexer {
                     lineStart = pos;
                     continue;
                 }
-                throw err(line, col(), "barra invertida inesperada (so pode continuar a linha no fim dela)");
+                throw err(line, col(), Messages.pick("barra invertida inesperada (so pode continuar a linha no fim dela)", "unexpected backslash (it can only continue a line at its end)"));
             }
             if (Character.isDigit(c) || (c == '.' && pos + 1 < n && Character.isDigit(s.charAt(pos + 1)))) {
                 number();
@@ -153,7 +154,7 @@ public final class Lexer {
             operator();
         }
         if (depth > 0) {
-            throw err(line, col(), "parenteses, colchetes ou chaves nao fechados ate o fim do programa");
+            throw err(line, col(), Messages.pick("parenteses, colchetes ou chaves nao fechados ate o fim do programa", "parentheses, brackets or braces not closed before the end of the program"));
         }
         if (!out.isEmpty() && out.get(out.size() - 1).type != T.NEWLINE) {
             out.add(new Token(T.NEWLINE, "", null, line, col(), pos, pos, false, false, false));
@@ -201,7 +202,7 @@ public final class Lexer {
             }
             String digits = s.substring(ds, pos).replace("_", "");
             if (digits.isEmpty()) {
-                throw err(line, cl, "literal numerico invalido");
+                throw err(line, cl, Messages.pick("literal numerico invalido", "invalid number literal"));
             }
             addInt(new BigInteger(digits, radix), st, cl);
             return;
@@ -233,10 +234,10 @@ public final class Lexer {
             }
         }
         if (pos < n && (s.charAt(pos) == 'j' || s.charAt(pos) == 'J')) {
-            throw err(line, cl, "numeros complexos nao sao suportados no AxonPL 1.0");
+            throw err(line, cl, Messages.pick("numeros complexos nao sao suportados no AxonPL 1.0", "complex numbers are not supported in AxonPL 1.0"));
         }
         if (pos < n && (Character.isLetter(s.charAt(pos)) || s.charAt(pos) == '_')) {
-            throw err(line, cl, "literal numerico invalido");
+            throw err(line, cl, Messages.pick("literal numerico invalido", "invalid number literal"));
         }
         String txt = s.substring(st, pos).replace("_", "");
         if (isFloat) {
@@ -253,7 +254,7 @@ public final class Lexer {
         } else if (v.equals(BigInteger.ONE.shiftLeft(63))) {
             val = v;
         } else {
-            throw err(line, cl, "inteiro literal fora do intervalo de 64 bits do AxonPL (use decimal(\"...\") para numeros grandes)");
+            throw err(line, cl, Messages.pick("inteiro literal fora do intervalo de 64 bits do AxonPL (use decimal(\"...\") para numeros grandes)", "integer literal outside the 64-bit range of AxonPL (use decimal(\"...\") for large numbers)"));
         }
         add(T.INT, s.substring(st, pos), val, line, cl, st, false, false, false);
     }
@@ -293,7 +294,7 @@ public final class Lexer {
                 }
             } else if (c == '\n') {
                 if (!triple) {
-                    throw err(startLine, cl, "string nao terminada (faltou fechar as aspas)");
+                    throw err(startLine, cl, Messages.pick("string nao terminada (faltou fechar as aspas)", "unterminated string (missing closing quote)"));
                 }
                 line++;
                 lineStart = pos + 1;
@@ -302,7 +303,7 @@ public final class Lexer {
             pos++;
         }
         if (!closed) {
-            throw err(startLine, cl, "string nao terminada (faltou fechar as aspas)");
+            throw err(startLine, cl, Messages.pick("string nao terminada (faltou fechar as aspas)", "unterminated string (missing closing quote)"));
         }
         String text = body.toString();
         if (!raw && !f) {
@@ -311,7 +312,7 @@ public final class Lexer {
         if (bytes) {
             for (int i = 0; i < text.length(); i++) {
                 if (text.charAt(i) > 255) {
-                    throw err(startLine, cl, "bytes so aceitam caracteres ASCII/latin-1 no literal");
+                    throw err(startLine, cl, Messages.pick("bytes so aceitam caracteres ASCII/latin-1 no literal", "bytes literals only accept ASCII/latin-1 characters"));
                 }
             }
         }
@@ -341,14 +342,14 @@ public final class Lexer {
         }
         char c = s.charAt(pos);
         if ("+-*/%&|^~<>()[]{},:.;=@".indexOf(c) < 0) {
-            throw err(line, cl, "caractere invalido '" + c + "'");
+            throw err(line, cl, Messages.pick("caractere invalido '", "invalid character '") + c + "'");
         }
         if ("([{".indexOf(c) >= 0) {
             depth++;
         } else if (")]}".indexOf(c) >= 0) {
             depth--;
             if (depth < 0) {
-                throw err(line, cl, "'" + c + "' sem abertura correspondente");
+                throw err(line, cl, "'" + c + Messages.pick("' sem abertura correspondente", "' has no matching opening"));
             }
         }
         pos++;

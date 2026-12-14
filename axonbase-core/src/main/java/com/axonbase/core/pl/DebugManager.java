@@ -1,5 +1,6 @@
 package com.axonbase.core.pl;
 
+import com.axonbase.common.Messages;
 import com.axonbase.core.catalog.Database;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.security.Authz;
@@ -66,15 +67,15 @@ public final class DebugManager {
         limparAntigas();
         if (req.auth() != null && Authz.authenticated(req.auth())) {
             if (Authz.role(req.auth()) == Authz.Role.VIEWER) {
-                throw new DebugException(DebugException.Kind.FORBIDDEN, "depurar exige papel operator ou superior");
+                throw new DebugException(DebugException.Kind.FORBIDDEN, Messages.pick("depurar exige papel operator ou superior", "debugging requires the operator role or higher"));
             }
             if (req.commit() && !Authz.atLeast(req.auth(), Authz.Role.ADMIN)) {
-                throw new DebugException(DebugException.Kind.FORBIDDEN, "commit=true exige papel admin");
+                throw new DebugException(DebugException.Kind.FORBIDDEN, Messages.pick("commit=true exige papel admin", "commit=true requires the admin role"));
             }
         }
         Database database = ds.findDatabase(req.ns(), req.db());
         if (database == null) {
-            throw new DebugException(DebugException.Kind.NOT_FOUND, "banco inexistente");
+            throw new DebugException(DebugException.Kind.NOT_FOUND, Messages.pick("banco inexistente", "database does not exist"));
         }
         String name = req.program() == null ? "" : req.program().startsWith("fn::")
             ? req.program().substring(4) : req.program();
@@ -83,25 +84,25 @@ public final class DebugManager {
         String fn = sep > 0 ? name.substring(sep + 2) : name;
         ProgramDef def = database.programs().get(owner);
         if (def == null) {
-            throw new DebugException(DebugException.Kind.NOT_FOUND, "programa '" + owner + "' nao existe");
+            throw new DebugException(DebugException.Kind.NOT_FOUND, Messages.pick("programa '", "program '") + owner + Messages.pick("' nao existe", "' does not exist"));
         }
         if ((sep > 0) != (def.kind() == ProgramDef.Kind.PACKAGE)) {
             throw new DebugException(DebugException.Kind.BAD_REQUEST, def.kind() == ProgramDef.Kind.PACKAGE
-                ? "'" + owner + "' e um package: informe pacote::funcao" : "'" + owner + "' nao e um package");
+                ? "'" + owner + Messages.pick("' e um package: informe pacote::funcao", "' is a package: use package::function") : "'" + owner + Messages.pick("' nao e um package", "' is not a package"));
         }
         if (def.broken()) {
-            throw new DebugException(DebugException.Kind.CONFLICT, "'" + owner + "' esta quebrado: " + def.error());
+            throw new DebugException(DebugException.Kind.CONFLICT, "'" + owner + Messages.pick("' esta quebrado: ", "' is broken: ") + def.error());
         }
         for (Integer b : req.breakpoints()) {
             if (b == null || b < 1) {
-                throw new DebugException(DebugException.Kind.BAD_REQUEST, "linha de breakpoint invalida: " + b);
+                throw new DebugException(DebugException.Kind.BAD_REQUEST, Messages.pick("linha de breakpoint invalida: ", "invalid breakpoint line: ") + b);
             }
         }
         DebugSession session;
         synchronized (this) {
             if (active() >= maxSessions) {
                 throw new DebugException(DebugException.Kind.LIMIT,
-                    "limite de " + maxSessions + " sessoes de depuracao simultaneas atingido");
+                    Messages.pick("limite de ", "the limit of ") + maxSessions + Messages.pick(" sessoes de depuracao simultaneas atingido", " concurrent debug sessions was reached"));
             }
             String id = "dbg-" + Long.toHexString(System.nanoTime()) + "-" + counter.incrementAndGet();
             session = new DebugSession(id, this, ds, service, req, def, fn, idleSeconds * 1_000_000_000L);

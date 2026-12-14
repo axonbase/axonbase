@@ -1,5 +1,6 @@
 package com.axonbase.pl.parse;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlConstantInfo;
 import com.axonbase.pl.PlFunctionInfo;
 import com.axonbase.pl.PlImportInfo;
@@ -72,10 +73,10 @@ public final class Parser extends ExprParser {
             return List.of();
         }
         if (t.type == T.INDENT) {
-            throw err(t, "indentacao inesperada");
+            throw err(t, Messages.pick("indentacao inesperada", "unexpected indentation"));
         }
         if (t.type == T.DEDENT) {
-            throw err(t, "recuo inconsistente");
+            throw err(t, Messages.pick("recuo inconsistente", "inconsistent indentation"));
         }
         if (t.type == T.NAME) {
             switch (t.text) {
@@ -90,9 +91,9 @@ public final class Parser extends ExprParser {
                 case "try":
                     return List.of(tryStmt());
                 case "class":
-                    throw unsupported(t, "a definicao de classes (class)");
+                    throw unsupported(t, Messages.pick("a definicao de classes (class)", "class definition (class)"));
                 case "with":
-                    throw unsupported(t, "o comando with");
+                    throw unsupported(t, Messages.pick("o comando with", "the with statement"));
                 case "async":
                 case "await":
                     throw unsupported(t, "async/await");
@@ -100,10 +101,10 @@ public final class Parser extends ExprParser {
                 case "else":
                 case "except":
                 case "finally":
-                    throw err(t, "'" + t.text + "' sem o comando de abertura correspondente");
+                    throw err(t, "'" + t.text + Messages.pick("' sem o comando de abertura correspondente", "' has no matching opening statement"));
                 case "match":
                     if (looksLikeMatch()) {
-                        throw unsupported(t, "o comando match");
+                        throw unsupported(t, Messages.pick("o comando match", "the match statement"));
                     }
                     break;
                 default:
@@ -111,7 +112,7 @@ public final class Parser extends ExprParser {
             }
         }
         if (t.isOp("@")) {
-            throw unsupported(t, "decoradores (@)");
+            throw unsupported(t, Messages.pick("decoradores (@)", "the decorator syntax (@)"));
         }
         return simpleLine();
     }
@@ -139,18 +140,18 @@ public final class Parser extends ExprParser {
         if (t.type == T.NEWLINE) {
             next();
         } else if (t.type != T.EOF) {
-            throw err(t, "sintaxe invalida: '" + (t.text.isEmpty() ? t.type.name() : t.text) + "' inesperado");
+            throw err(t, Messages.pick("sintaxe invalida: '", "invalid syntax: unexpected '") + (t.text.isEmpty() ? t.type.name() : t.text) + Messages.pick("' inesperado", "'"));
         }
         return out;
     }
 
     private Stmt[] block() {
-        expectOp(":", "no fim do cabecalho");
+        expectOp(":", Messages.pick("no fim do cabecalho", "at the end of the header"));
         List<Stmt> out = new ArrayList<>();
         if (peek().type == T.NEWLINE) {
             next();
             if (peek().type != T.INDENT) {
-                throw err(peek(), "esperado um bloco indentado");
+                throw err(peek(), Messages.pick("esperado um bloco indentado", "expected an indented block"));
             }
             next();
             while (peek().type != T.DEDENT && peek().type != T.EOF) {
@@ -197,7 +198,7 @@ public final class Parser extends ExprParser {
     private Stmt forStmt() {
         Token t = next();
         Target target = toTarget(forTargets());
-        expectName("in", "no comando for");
+        expectName("in", Messages.pick("no comando for", "in the for statement"));
         Expr iter = starExprs();
         Stmt[] body = block();
         Stmt[] orelse = new Stmt[0];
@@ -210,12 +211,12 @@ public final class Parser extends ExprParser {
     private Stmt funcDef() {
         Token d = next();
         Token nameTok = peek();
-        String name = ident("depois de 'def'");
+        String name = ident(Messages.pick("depois de 'def'", "after 'def'"));
         Name target = newName(name, nameTok);
         bind(name);
-        expectOp("(", "depois do nome da funcao");
+        expectOp("(", Messages.pick("depois do nome da funcao", "after the function name"));
         Params ps = params(")", true);
-        expectOp(")", "para fechar os parametros");
+        expectOp(")", Messages.pick("para fechar os parametros", "to close the parameters"));
         String ret = null;
         if (acceptOp("->")) {
             int refMark = cur.refs.size();
@@ -273,7 +274,7 @@ public final class Parser extends ExprParser {
                 type = expression();
                 if (acceptName("as")) {
                     Token nt = peek();
-                    String id = ident("depois de 'as'");
+                    String id = ident(Messages.pick("depois de 'as'", "after 'as'"));
                     nm = newName(id, nt);
                     bind(id);
                 }
@@ -289,7 +290,7 @@ public final class Parser extends ExprParser {
             fin = block();
         }
         if (hs.isEmpty() && fin.length == 0) {
-            throw err(t, "o comando try precisa de pelo menos um except ou um finally");
+            throw err(t, Messages.pick("o comando try precisa de pelo menos um except ou um finally", "the try statement needs at least one except or finally"));
         }
         return new TryStmt(body, hs.toArray(new TryStmt.Handler[0]), orelse, fin).at(t.line, t.col);
     }
@@ -346,11 +347,11 @@ public final class Parser extends ExprParser {
                 case "nonlocal":
                     return scopeDecl();
                 case "yield":
-                    throw unsupported(t, "yield (geradores)");
+                    throw unsupported(t, Messages.pick("yield (geradores)", "yield (generators)"));
                 case "class":
-                    throw unsupported(t, "a definicao de classes (class)");
+                    throw unsupported(t, Messages.pick("a definicao de classes (class)", "class definition (class)"));
                 case "with":
-                    throw unsupported(t, "o comando with");
+                    throw unsupported(t, Messages.pick("o comando with", "the with statement"));
                 default:
                     break;
             }
@@ -377,7 +378,7 @@ public final class Parser extends ExprParser {
         Token t = next();
         boolean glob = t.text.equals("global");
         do {
-            String n = ident("na declaracao " + t.text);
+            String n = ident(Messages.pick("na declaracao ", "in the statement ") + t.text);
             if (!cur.module) {
                 if (glob) {
                     cur.globals.add(n);
@@ -399,10 +400,10 @@ public final class Parser extends ExprParser {
             String mod = dotted();
             String alias = null;
             if (acceptName("as")) {
-                alias = ident("depois de 'as'");
+                alias = ident(Messages.pick("depois de 'as'", "after 'as'"));
             }
             if (mod.indexOf('.') >= 0 && alias == null) {
-                throw unsupported(mt, "'import a.b' sem 'as' (use 'from a import b' ou 'import a.b as c')");
+                throw unsupported(mt, Messages.pick("'import a.b' sem 'as' (use 'from a import b' ou 'import a.b as c')", "'import a.b' without 'as' (use 'from a import b' or 'import a.b as c')"));
             }
             String bindName = alias != null ? alias : mod;
             Name n = newName(bindName, mt);
@@ -415,10 +416,10 @@ public final class Parser extends ExprParser {
     }
 
     private String dotted() {
-        StringBuilder sb = new StringBuilder(ident("como nome de modulo"));
+        StringBuilder sb = new StringBuilder(ident(Messages.pick("como nome de modulo", "as a module name")));
         while (isOp(".")) {
             next();
-            sb.append('.').append(ident("depois do '.'"));
+            sb.append('.').append(ident(Messages.pick("depois do '.'", "after '.'")));
         }
         return sb.toString();
     }
@@ -426,10 +427,10 @@ public final class Parser extends ExprParser {
     private Stmt fromStmt() {
         Token t = next();
         if (isOp(".") || isOp("...")) {
-            throw unsupported(peek(), "import relativo");
+            throw unsupported(peek(), Messages.pick("import relativo", "relative import"));
         }
         String mod = dotted();
-        expectName("import", "depois do nome do modulo");
+        expectName("import", Messages.pick("depois do nome do modulo", "after the module name"));
         if (isOp("*")) {
             throw unsupported(peek(), "'from ... import *'");
         }
@@ -442,8 +443,8 @@ public final class Parser extends ExprParser {
                 break;
             }
             Token nt = peek();
-            String n = ident("na lista de import");
-            String alias = acceptName("as") ? ident("depois de 'as'") : null;
+            String n = ident(Messages.pick("na lista de import", "in the import list"));
+            String alias = acceptName("as") ? ident(Messages.pick("depois de 'as'", "after 'as'")) : null;
             names.add(n);
             aliases.add(alias);
             String bn = alias != null ? alias : n;
@@ -451,7 +452,7 @@ public final class Parser extends ExprParser {
             bind(bn);
         } while (acceptOp(","));
         if (paren) {
-            expectOp(")", "para fechar a lista de import");
+            expectOp(")", Messages.pick("para fechar a lista de import", "to close the import list"));
         }
         imports.add(new PlImportInfo(mod, names, null, t.line));
         return new ImportStmts.ImportFrom(mod, names.toArray(new String[0]), targets.toArray(new Name[0]))
@@ -525,10 +526,10 @@ public final class Parser extends ExprParser {
         }
         if (o.type == T.OP && o.text.endsWith("=") && augOp(o.text) >= 0) {
             if (o.text.equals("@=")) {
-                throw unsupported(o, "o operador de matriz @=");
+                throw unsupported(o, Messages.pick("o operador de matriz @=", "the matrix operator @="));
             }
             if (!(e instanceof Name || e instanceof Subscript || e instanceof com.axonbase.pl.ast.Attribute)) {
-                throw err(o, "alvo invalido para atribuicao aumentada");
+                throw err(o, Messages.pick("alvo invalido para atribuicao aumentada", "invalid target for augmented assignment"));
             }
             if (e instanceof Name n) {
                 bind(n.id);
@@ -538,13 +539,13 @@ public final class Parser extends ExprParser {
             return new SimpleStmts.AugAssign(e, augOp(o.text), v).at(t.line, t.col);
         }
         if (o.isOp("@=")) {
-            throw unsupported(o, "o operador de matriz @=");
+            throw unsupported(o, Messages.pick("o operador de matriz @=", "the matrix operator @="));
         }
         if (o.isOp(":=")) {
-            throw unsupported(o, "o operador walrus (:=)");
+            throw unsupported(o, Messages.pick("o operador walrus (:=)", "the walrus operator (:=)"));
         }
         if (firstTok < 0) {
-            throw err(t, "sintaxe invalida");
+            throw err(t, Messages.pick("sintaxe invalida", "invalid syntax"));
         }
         return new SimpleStmts.ExprStmt(e).at(t.line, t.col);
     }

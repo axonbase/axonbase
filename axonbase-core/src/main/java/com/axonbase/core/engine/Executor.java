@@ -4679,11 +4679,18 @@ return score;
         return ns != null && !ns.isBlank() && ds.databaseLink(ns, q.link()) == null;
     }
 
-    /** O banco do namespace citado em {@code banco.tabela}. */
+    /**
+     * O banco do namespace citado em {@code banco.tabela}. O nome pode ter sido escrito como DATABASE LINK: se não for
+     * nem banco existente, a leitura falha como a escrita, em vez de criar um banco vazio. O nome do namespace e o do
+     * banco da sessão são aceitos mesmo sem banco registrado.
+     */
     private Database localQualifiedDatabase(String ns, Expr.Qualified q) {
         requireInReach(q.link());
-        Database targetDb = ds.openDatabase(session, ns, q.link());
-        return targetDb;
+        String name = q.link();
+        if (!name.equals(ns) && !name.equals(session.database()) && ds.findSettledDatabase(ns, name) == null) {
+            throw errorStmt(Messages.get("stmt_database_link_missing", name));
+        }
+        return ds.openDatabase(session, ns, name);
     }
 
     /**
@@ -4728,7 +4735,7 @@ return score;
     private void requireForwardablePayload(String axonql) {
         Optional<String> refused = LinkPayload.refusal(axonql);
         if (refused.isPresent()) {
-            throw errorStmt("comando não aceito num DATABASE LINK: " + refused.get());
+            throw errorStmt(Messages.pick("comando não aceito num DATABASE LINK: ", "command not accepted on a DATABASE LINK: ") + refused.get());
         }
     }
 
@@ -4746,7 +4753,7 @@ return score;
     private List<AxonValue> queryLink(Datastore.DatabaseLinkDef linkDef, Expr.Qualified q, String axonql,
                                       Class<? extends Statement> expected) {
         if (!LinkGuard.plain(q.table())) {
-            throw errorStmt("nome de tabela não aceito num DATABASE LINK: " + q.table());
+            throw errorStmt(Messages.pick("nome de tabela não aceito num DATABASE LINK: ", "table name not accepted on a DATABASE LINK: ") + q.table());
         }
         try {
             com.axonbase.parser.AxonQl.requireSingle(axonql, expected);
@@ -4755,7 +4762,7 @@ return score;
         }
         Optional<String> refused = LinkGuard.refusedQuotedName(axonql);
         if (refused.isPresent()) {
-            throw errorStmt("nome não aceito num DATABASE LINK: " + refused.get());
+            throw errorStmt(Messages.pick("nome não aceito num DATABASE LINK: ", "name not accepted on a DATABASE LINK: ") + refused.get());
         }
         requireForwardablePayload(axonql);
         refuseLinkWhenReadOnly();
@@ -4777,7 +4784,7 @@ return score;
             return rowsToDocs(rows, q.table());
         }
         // Local database
-        Database targetDb = ds.openDatabase(session, ns, q.link());
+        Database targetDb = localQualifiedDatabase(ns, q);
         RecordId targetRid = configRecordId(rid);
         Document doc = loadDoc(targetDb, targetRid);
         // lista alterável: o filtro de leitura retira dela os registros negados
@@ -7094,7 +7101,7 @@ return score;
             throw errorStmt(e.getMessage());
         }
         if (parsed.size() != 1 || !com.axonbase.parser.Render.stmt(parsed.get(0)).equalsIgnoreCase(text)) {
-            throw errorStmt("comando de SAGA não aceito num DATABASE LINK: " + text);
+            throw errorStmt(Messages.pick("comando de SAGA não aceito num DATABASE LINK: ", "SAGA command not accepted on a DATABASE LINK: ") + text);
         }
         return text;
     }

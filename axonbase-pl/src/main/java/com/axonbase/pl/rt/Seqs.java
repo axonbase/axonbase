@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.ast.Call;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
@@ -142,7 +143,7 @@ public final class Seqs {
             n = (int) r.size();
             at = i -> r.at(i);
         } else {
-            throw Errors.type("o objeto do tipo '" + Types.nomeDe(src) + "' nao e reversivel");
+            throw Errors.type(Messages.pick("o objeto do tipo '", "object of type '") + Types.nomeDe(src) + Messages.pick("' nao e reversivel", "' is not reversible"));
         }
         return new PyIterator(new Iterator<>() {
             int i = n - 1;

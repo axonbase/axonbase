@@ -1186,6 +1186,11 @@ public final class Messages {
     /** Get the current language code. */
     public static String language() { return currentLang; }
 
+    /** Escolhe o texto no idioma atual, para mensagens escritas junto do código que as lança. */
+    public static String pick(String ptBr, String en) {
+        return "en".equals(currentLang) ? en : ptBr;
+    }
+
     /** Get a formatted message for the current language. */
     public static String get(String key, Object... args) {
         Map<String, String> bundle = BUNDLES.get(currentLang);

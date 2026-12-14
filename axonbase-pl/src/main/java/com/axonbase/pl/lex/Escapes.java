@@ -1,5 +1,6 @@
 package com.axonbase.pl.lex;
 
+import com.axonbase.common.Messages;
 import com.axonbase.pl.PlSyntaxError;
 import java.util.function.Function;
 
@@ -75,12 +76,12 @@ public final class Escapes {
 
     private static int hex(String b, int from, int len, Function<String, PlSyntaxError> err) {
         if (from + len > b.length()) {
-            throw err.apply("escape incompleto na string (esperados " + len + " digitos hexadecimais)");
+            throw err.apply(Messages.pick("escape incompleto na string (esperados ", "incomplete escape in string (expected ") + len + Messages.pick(" digitos hexadecimais)", " hexadecimal digits)"));
         }
         try {
             return Integer.parseInt(b.substring(from, from + len), 16);
         } catch (NumberFormatException ex) {
-            throw err.apply("escape invalido na string: digitos hexadecimais esperados");
+            throw err.apply(Messages.pick("escape invalido na string: digitos hexadecimais esperados", "invalid escape in string: hexadecimal digits expected"));
         }
     }
 }

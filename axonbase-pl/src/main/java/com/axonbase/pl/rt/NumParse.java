@@ -1,5 +1,6 @@
 package com.axonbase.pl.rt;
 
+import com.axonbase.common.Messages;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.regex.Pattern;
@@ -70,7 +71,7 @@ public final class NumParse {
     }
 
     private static RuntimeException bad(String s, int base) {
-        return Errors.value("literal invalido para int() na base " + base + ": " + Repr.repr(s));
+        return Errors.value(Messages.pick("literal invalido para int() na base ", "invalid literal for int() with base ") + base + ": " + Repr.repr(s));
     }
 
     /** float(str). */
@@ -89,7 +90,7 @@ public final class NumParse {
         }
         String u = stripUnderscores(t);
         if (u == null || !FLOAT.matcher(u).matches()) {
-            throw Errors.value("nao foi possivel converter a string em float: " + Repr.repr(s));
+            throw Errors.value(Messages.pick("nao foi possivel converter a string em float: ", "could not convert string to float: ") + Repr.repr(s));
         }
         return Double.parseDouble(u);
     }
@@ -99,7 +100,7 @@ public final class NumParse {
         String t = s.strip();
         String u = stripUnderscores(t);
         if (u == null || !DECIMAL.matcher(u).matches()) {
-            throw Errors.value("literal invalido para Decimal: " + Repr.repr(s));
+            throw Errors.value(Messages.pick("literal invalido para Decimal: ", "invalid literal for Decimal: ") + Repr.repr(s));
         }
         return new BigDecimal(u);
     }
