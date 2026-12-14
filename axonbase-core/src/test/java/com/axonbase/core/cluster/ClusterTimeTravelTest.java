@@ -1,6 +1,7 @@
 package com.axonbase.core.cluster;
 
 import com.axonbase.core.hlc.HlcTimestamp;
+import com.axonbase.core.storage.RocksDbBackend;
 import com.axonbase.core.storage.VersionedKvBackend;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -34,6 +35,10 @@ class ClusterTimeTravelTest {
     @DisplayName("líder e seguidores respondem igual para cada instante, porque usam o carimbo do líder")
     void mesmoPassadoEmTodosOsNos() throws Exception {
         try (ClusterHarness cluster = ClusterHarness.rocks(dir, RaftOptions.defaults(), "n1", "n2", "n3").startAll()) {
+            for (ClusterRuntime node : cluster.nodes()) {
+                // como no servidor: sem estes ganchos o líder não carimba o lote e cada nó usa o próprio relógio
+                node.hooks(new ClockHooks(((RocksDbBackend) node.backend()).clock()));
+            }
             ClusterRuntime leader = cluster.awaitLeader();
             for (ClusterRuntime node : cluster.nodes()) {
                 // o que o plano de controle faz em cada nó ao reaplicar ALTER DATABASE SET TIME TRAVEL
