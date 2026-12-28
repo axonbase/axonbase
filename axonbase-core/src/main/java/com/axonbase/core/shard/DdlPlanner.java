@@ -2,6 +2,7 @@ package com.axonbase.core.shard;
 
 import com.axonbase.parser.AxonQl;
 import com.axonbase.parser.ast.Expr;
+import com.axonbase.parser.ast.PartitionCommand;
 import com.axonbase.parser.ast.Statement;
 import com.axonbase.value.AxonValue;
 
@@ -59,6 +60,16 @@ final class DdlPlanner {
             || statement instanceof Statement.CreateJks;
     }
 
+    /**
+     * No piloto experimental, partição e TTL de uma tabela dividida são definições como as outras: vão a todos os
+     * shards, e cada um expira os próprios registros.
+     */
+    boolean broadcastsPartition(ShardMap map, GatewaySession session, Statement statement) {
+        return context.options.experimental() && statement instanceof Statement.Partition partition
+            && GatewayRules.databaseSharded(map, session)
+            && GatewayRules.sharded(map, session, partition.command().table());
+    }
+
     AxonValue run(ShardMap map, GatewaySession session, ScriptStatements.Piece piece) {
         GatewayRules.requireNoMigration(map);
         Statement statement = piece.statement();
@@ -97,8 +108,20 @@ final class DdlPlanner {
                 .forEach(operation -> checkOperation(map, session, alter.name(), operation));
             case Statement.CreateDataRule rule -> keys(map, session).forEach((table, key) ->
                 requireKeyOutsideRule(rule, key));
+            case Statement.Partition partition -> checkPartition(partition.command());
             default -> {
             }
+        }
+    }
+
+    /** A camada fria fica fora do piloto, e a listagem de um shard só mostraria parte das partições. */
+    private static void checkPartition(PartitionCommand command) {
+        if (command instanceof PartitionCommand.Move
+            || command instanceof PartitionCommand.Define define && define.coldAfterMillis() != null) {
+            throw ShardException.refused("sharded_cold", command.table());
+        }
+        if (command instanceof PartitionCommand.Show) {
+            throw ShardException.refused("sharded_show_partitions", command.table());
         }
     }
 

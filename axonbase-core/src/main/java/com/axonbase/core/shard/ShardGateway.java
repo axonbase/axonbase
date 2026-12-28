@@ -28,18 +28,23 @@ public final class ShardGateway implements AutoCloseable {
      * @param checkExplicitIds aceita record id escolhido em tabela dividida por outro campo, consultando os demais
      *                         shards antes (sem atomicidade)
      */
-    public record Options(Duration mapTtl, boolean checkExplicitIds) {
+    public record Options(Duration mapTtl, boolean checkExplicitIds, boolean experimental) {
 
         public static Options defaults() {
-            return new Options(Duration.ofSeconds(2), false);
+            return new Options(Duration.ofSeconds(2), false, false);
         }
 
         public Options withMapTtl(Duration ttl) {
-            return new Options(ttl, checkExplicitIds);
+            return new Options(ttl, checkExplicitIds, experimental);
         }
 
         public Options withCheckExplicitIds(boolean check) {
-            return new Options(mapTtl, check);
+            return new Options(mapTtl, check, experimental);
+        }
+
+        /** Liga os recursos do piloto experimental (ver docs/plano-piloto-shards.md). */
+        public Options withExperimental(boolean on) {
+            return new Options(mapTtl, checkExplicitIds, on);
         }
     }
 
@@ -127,7 +132,7 @@ public final class ShardGateway implements AutoCloseable {
             case Statement.ShowSagaTransaction show -> sagas.show(map, session, piece.text());
             case Statement.Commit commit -> throw ShardException.refused("txn_unbalanced");
             case Statement.Cancel cancel -> throw ShardException.refused("txn_unbalanced");
-            default -> DdlPlanner.isDefinition(statement)
+            default -> DdlPlanner.isDefinition(statement) || definitions.broadcastsPartition(map, session, statement)
                 ? definitions.run(map, session, piece)
                 : run(map, session, plan(map, session, piece));
         };

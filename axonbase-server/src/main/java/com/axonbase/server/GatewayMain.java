@@ -39,7 +39,7 @@ public final class GatewayMain {
      */
     record Config(List<String> meta, List<ShardInfo> bootstrap, String user, String password, String bind, int port,
                   String adminToken, Duration mapTtl, Duration deadline, boolean checkExplicitIds,
-                  String shardSecret) {
+                  String shardSecret, boolean experimental) {
 
         static Config from(Map<String, String> env) {
             List<ShardInfo> bootstrap = shards(env.getOrDefault("AXON_GATEWAY_SHARDS", ""));
@@ -62,7 +62,8 @@ public final class GatewayMain {
                 (int) number(env, "AXON_GATEWAY_PORT", 8080), env.getOrDefault("AXON_GATEWAY_ADMIN_TOKEN", ""),
                 Duration.ofMillis(number(env, "AXON_GATEWAY_MAP_TTL_MS", 2_000)),
                 Duration.ofMillis(number(env, "AXON_GATEWAY_DEADLINE_MS", 15_000)), explicit.equals("check"),
-                env.getOrDefault(ShardHttp.SECRET_VARIABLE, "").trim());
+                env.getOrDefault(ShardHttp.SECRET_VARIABLE, "").trim(),
+                "true".equals(env.getOrDefault("AXON_GATEWAY_EXPERIMENTAL", "").trim()));
         }
 
         /**
@@ -134,7 +135,8 @@ public final class GatewayMain {
                 secret);
         HybridClock clock = HybridClock.system();
         ShardGateway gateway = new ShardGateway(store, users, ShardGateway.Options.defaults()
-            .withMapTtl(config.mapTtl()).withCheckExplicitIds(config.checkExplicitIds()), clock);
+            .withMapTtl(config.mapTtl()).withCheckExplicitIds(config.checkExplicitIds())
+            .withExperimental(config.experimental()), clock);
         ShardMover mover = new ShardMover(store, administration, config.propagation(), clock);
         ClusterBackup backups = new ClusterBackup(store, shard -> shard.endpoints().stream()
             .map(endpoint -> (BackupMember) new HttpBackupMember(shard.id(), endpoint, http, BACKUP_TIMEOUT, service,
