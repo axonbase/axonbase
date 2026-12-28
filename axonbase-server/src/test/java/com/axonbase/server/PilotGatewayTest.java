@@ -186,4 +186,79 @@ class PilotGatewayTest {
 
         assertTrue(response.body().contains("PARTIAL_WRITE"), response.body());
     }
+
+    @Test
+    void movimentacaoComTabelaQueExpiraERecusada() throws Exception {
+        cluster(true);
+        sql("DEFINE TABLE pedido SHARD BY cliente_id");
+        sql("DEFINE FIELD quando ON TABLE pedido TYPE datetime");
+        sql("DEFINE PARTITION ON TABLE pedido FIELD quando INTERVAL 1d");
+        orders(40);
+
+        HttpResponse<String> moved = post(gateway.port(), "/admin/shard/move",
+            "{\"slots\":\"0-699\",\"target\":\"s1\"}", Map.of("Authorization", "Bearer token-de-teste"));
+
+        assertTrue(moved.body().contains("REFUSED"), moved.body());
+        assertEquals(40, count("pedido"));
+    }
+
+    /** Um cliente que mora em cada shard, descoberto perguntando direto a eles. */
+    private List<String> oneClientPerShard() throws Exception {
+        orders(20);
+        List<String> clients = new ArrayList<>();
+        for (AxonServer shard : shards) {
+            clients.add(ok(shard.port(), "SELECT VALUE cliente_id FROM pedido LIMIT 1").asArray().get(0).asString());
+        }
+        return clients;
+    }
+
+    private void paymentTables() throws Exception {
+        sql("DEFINE TABLE pedido SHARD BY cliente_id");
+        sql("DEFINE TABLE pagamento SHARD BY cliente_id");
+        sql("DEFINE INDEX pagamento_idem ON TABLE pagamento COLUMNS cliente_id, chave UNIQUE");
+    }
+
+    private static String order(String id, String client, String key) {
+        // sem id escolhido: o gateway recusa id próprio em tabela dividida por outro campo
+        return "BEGIN; CREATE pedido SET cliente_id = '" + client + "', numero = '" + id + "', total = 50;"
+            + " CREATE pagamento SET cliente_id = '" + client + "', pedido = '" + id
+            + "', valor = 50, chave = '" + key + "'; COMMIT;";
+    }
+
+    @Test
+    void pedidoEPagamentoSaoAtomicos() throws Exception {
+        cluster(true);
+        paymentTables();
+
+        sql(order("p1", "c1", "abc"));
+
+        assertEquals(1, count("pedido"));
+        assertEquals(1, count("pagamento"));
+    }
+
+    @Test
+    void falhaNoPagamentoDesfazOPedido() throws Exception {
+        cluster(true);
+        paymentTables();
+        sql(order("p1", "c1", "abc"));
+
+        HttpResponse<String> repeated = post(gateway.port(), "/sql", order("p2", "c1", "abc"), Map.of());
+
+        assertTrue(repeated.statusCode() != 200, repeated.body());
+        assertEquals(1, count("pedido"));
+        assertEquals(1, count("pagamento"));
+    }
+
+    @Test
+    void blocoEmShardsDiferentesERecusado() throws Exception {
+        cluster(true);
+        paymentTables();
+        List<String> clients = oneClientPerShard();
+
+        refused("BEGIN; CREATE pedido SET cliente_id = '" + clients.get(0) + "';"
+            + " CREATE pagamento SET cliente_id = '" + clients.get(1) + "', chave = 'z'; COMMIT;");
+
+        assertEquals(20, count("pedido"));
+        assertEquals(0, count("pagamento"));
+    }
 }

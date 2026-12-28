@@ -145,6 +145,23 @@ COMMIT SAGA transferencia WITH CORRELATION 'p-1';
 
 Cada shard registra os próprios passos. `COMMIT` e `CANCEL` vão a todos os shards em que a saga está aberta, então qualquer gateway consegue terminar uma saga que outro começou. `CANCEL` compensa cada shard e é recusado durante uma movimentação de slots. A saga **não é atômica**: leitores veem estados intermediários, e uma queda no meio deixa a saga aberta até alguém concluí-la ou cancelá-la. `INSERT` dentro de saga é recusado porque a saga nativa não registra os passos dele.
 
+#### Pagamento junto com o pedido
+
+Divida as duas tabelas pela mesma chave. Pedido e pagamento do mesmo cliente caem no mesmo shard, e o bloco é uma transação comum, sem SAGA. A chave de idempotência entra num índice `UNIQUE` junto com a chave de shard.
+
+```sql
+DEFINE TABLE pedido SHARD BY cliente_id;
+DEFINE TABLE pagamento SHARD BY cliente_id;
+DEFINE INDEX pagamento_idem ON TABLE pagamento COLUMNS cliente_id, chave UNIQUE;
+
+BEGIN;
+CREATE pedido SET cliente_id = 'c1', numero = 'p1', total = 50;
+CREATE pagamento SET cliente_id = 'c1', pedido = 'p1', valor = 50, chave = 'abc';
+COMMIT;
+```
+
+O gateway recusa um record id escolhido pelo cliente em tabela dividida por outro campo, então o pedido é referenciado por um campo próprio (`numero`).
+
 ## Carimbo de tempo entre shards
 
 Toda mensagem entre gateway e shard leva o carimbo do relógio híbrido, o HLC (Hybrid Logical Clock), nos dois sentidos, com a regra de recebimento do [plano](plano-escala-e0-e5.md#carimbo-de-tempo-dos-lotes). Se uma escrita B é enviada depois que o mesmo gateway recebeu a confirmação de A, o carimbo de B é maior, mesmo em shards diferentes. Entre gateways diferentes, o cliente preserva a ordem devolvendo o cabeçalho `Axon-HLC` da última resposta. Sem ele, a ordem entre gateways vale até o desvio dos relógios.

@@ -118,8 +118,8 @@ DEFINE TABLE pagamento SHARD BY cliente_id;
 DEFINE INDEX pagamento_idem ON TABLE pagamento COLUMNS cliente_id, chave UNIQUE;
 
 BEGIN;
-CREATE pedido:p1 SET cliente_id = 'c1', total = 50, status = 'PAGO';
-CREATE pagamento:g1 SET cliente_id = 'c1', pedido = 'p1', valor = 50, chave = 'abc';
+CREATE pedido SET cliente_id = 'c1', numero = 'p1', total = 50, status = 'PAGO';
+CREATE pagamento SET cliente_id = 'c1', pedido = 'p1', valor = 50, chave = 'abc';
 COMMIT;
 ```
 
@@ -129,7 +129,7 @@ COMMIT;
 
 - [ ] **Step 1: Escrever os testes**
   - `pedidoEPagamentoSaoAtomicos`: o bloco grava os dois.
-  - `falhaNoPagamentoDesfazOPedido`: repetir a `chave` `'abc'` com `pedido:p2` falha e `pedido:p2` não existe.
+  - `falhaNoPagamentoDesfazOPedido`: repetir a `chave` `'abc'` com o pedido `p2` falha e o pedido `p2` não existe.
   - `blocoEmShardsDiferentesERecusado`: dois `cliente_id` de shards distintos respondem `REFUSED` e nada é gravado.
 - [ ] **Step 2: Rodar.** Se algum falhar, parar e investigar antes de mudar o desenho.
 - [ ] **Step 3: Documentar** em `docs/shards.md`.
