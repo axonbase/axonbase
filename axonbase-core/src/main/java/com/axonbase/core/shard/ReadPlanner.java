@@ -38,6 +38,33 @@ final class ReadPlanner {
         return scatter(map, session, piece, select, route.get());
     }
 
+    /** O único shard onde uma assinatura pode ficar: a tabela dividida exige a chave na condição. */
+    String liveShard(ShardMap map, GatewaySession session, Statement.Select select) {
+        String table = select.from() == null ? null : StatementScan.tableOf(select.from()).orElse(null);
+        String field = table == null ? null : map.shardKey(GatewayRules.key(session, table)).orElse(null);
+        if (field == null) {
+            requireHomeSelect(map, session, select, table);
+            return map.home().id();
+        }
+        if (map.migration().isPresent()) {
+            throw ShardException.refused("live_migrating", table);
+        }
+        requireDistributable(session, select, table);
+        List<AxonValue> values = select.from() instanceof Expr.RecordId && field.equals("id")
+            ? List.of(context.evaluate(select.from(), session))
+            : context.restriction(select.cond(), field, session)
+                .orElseThrow(() -> ShardException.refused("live_key_required", table, field));
+        List<Integer> slots = new ArrayList<>(values.size());
+        for (AxonValue value : values) {
+            slots.add(GatewayRules.slot(field, table, value));
+        }
+        List<String> owners = GatewayRules.owners(map, slots);
+        if (owners.size() != 1) {
+            throw ShardException.refused("live_key_required", table, field);
+        }
+        return owners.get(0);
+    }
+
     /** O plano de roteamento, no lugar do plano de execução de um shard. */
     Plan explain(ShardMap map, GatewaySession session, ScriptStatements.Piece piece, Statement.Explain explain) {
         Optional<Route> route = route(map, session, explain.select());

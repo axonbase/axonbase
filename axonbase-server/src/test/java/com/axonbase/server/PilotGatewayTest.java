@@ -16,8 +16,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Piloto experimental de shards (docs/plano-piloto-shards.md): tudo atrás de AXON_GATEWAY_EXPERIMENTAL. */
@@ -260,5 +264,95 @@ class PilotGatewayTest {
 
         assertEquals(20, count("pedido"));
         assertEquals(0, count("pagamento"));
+    }
+
+    private RpcSocket subscribe(String client) throws Exception {
+        RpcSocket socket = RpcSocket.open(gateway.port());
+        socket.call("use", "[\"n\",\"d\"]");
+        String reply = socket.call("query", "[\"LIVE SELECT * FROM posicao WHERE cliente_id = '" + client + "'\"]");
+        assertTrue(reply.contains("\"result\""), reply);
+        return socket;
+    }
+
+    @Test
+    void assinaturaRecebeCriacaoEAtualizacao() throws Exception {
+        cluster(true);
+        sql("DEFINE TABLE posicao SHARD BY cliente_id");
+        try (RpcSocket socket = subscribe("c1")) {
+            sql("CREATE posicao SET cliente_id = 'c1', lat = 1");
+            String created = socket.notification(10);
+            assertTrue(created != null && created.contains("CREATE"), created);
+
+            sql("UPDATE posicao SET lat = 2 WHERE cliente_id = 'c1'");
+            String updated = socket.notification(10);
+            assertTrue(updated != null && updated.contains("UPDATE"), updated);
+        }
+    }
+
+    @Test
+    void assinaturaNaoRecebeOutroCliente() throws Exception {
+        cluster(true);
+        sql("DEFINE TABLE posicao SHARD BY cliente_id");
+        try (RpcSocket socket = subscribe("c1")) {
+            sql("CREATE posicao SET cliente_id = 'c2'");
+            sql("CREATE posicao SET cliente_id = 'c1'");
+
+            assertTrue(socket.notification(10).contains("c1"));
+            assertNull(socket.notification(1));
+        }
+    }
+
+    @Test
+    void semChaveERecusado() throws Exception {
+        cluster(true);
+        sql("DEFINE TABLE posicao SHARD BY cliente_id");
+        try (RpcSocket socket = RpcSocket.open(gateway.port())) {
+            socket.call("use", "[\"n\",\"d\"]");
+            for (String query : List.of("LIVE SELECT * FROM posicao",
+                "LIVE SELECT * FROM posicao WHERE cliente_id = 'c1' OR lat = 1", "SELECT * FROM posicao")) {
+                String reply = socket.call("query", "[\"" + query + "\"]");
+                assertTrue(reply.contains("\"error\""), query + " -> " + reply);
+            }
+        }
+    }
+
+    @Test
+    void killEncerra() throws Exception {
+        cluster(true);
+        sql("DEFINE TABLE posicao SHARD BY cliente_id");
+        try (RpcSocket socket = RpcSocket.open(gateway.port())) {
+            socket.call("use", "[\"n\",\"d\"]");
+            String reply = socket.call("query", "[\"LIVE SELECT * FROM posicao WHERE cliente_id = 'c1'\"]");
+            String id = AxonJson.parseDocument(reply).asObject().get("result").asString();
+
+            assertTrue(socket.call("kill", "[\"" + id + "\"]").contains("true"));
+            sql("CREATE posicao SET cliente_id = 'c1'");
+
+            assertNull(socket.notification(2));
+        }
+    }
+
+    @Test
+    void movimentacaoDeSlotsDesconecta() throws Exception {
+        cluster(true);
+        sql("DEFINE TABLE posicao SHARD BY cliente_id");
+        try (RpcSocket socket = subscribe("c1")) {
+            // tudo vai para um shard só: o dono do cliente muda, ou deixa de ser o que era
+            HttpResponse<String> moved = post(gateway.port(), "/admin/shard/move",
+                "{\"slots\":\"0-2047\",\"target\":\"s1\"}", Map.of("Authorization", "Bearer token-de-teste"));
+            assertEquals(200, moved.statusCode(), moved.body());
+            HttpResponse<String> back = post(gateway.port(), "/admin/shard/move",
+                "{\"slots\":\"2048-4095\",\"target\":\"s0\"}", Map.of("Authorization", "Bearer token-de-teste"));
+            assertEquals(200, back.statusCode(), back.body());
+
+            assertEquals(1012, socket.closed.poll(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void semAChaveExperimentalNaoHaWebSocket() throws Exception {
+        cluster(false);
+
+        assertThrows(ExecutionException.class, () -> RpcSocket.open(gateway.port()));
     }
 }

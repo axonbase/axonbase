@@ -72,6 +72,22 @@ public final class ShardGateway implements AutoCloseable {
         this.sagas = new SagaPlanner(context);
     }
 
+    /** Se as partes experimentais do piloto de shards estão ligadas. */
+    public boolean experimental() {
+        return context.options.experimental();
+    }
+
+    /**
+     * O shard que atende uma assinatura {@code LIVE SELECT} (piloto experimental): o dono da chave, ou o shard base
+     * para uma tabela que não é dividida.
+     */
+    public ShardInfo liveShard(GatewaySession session, Statement.Live live) {
+        ShardMap map = maps.get();
+        String shard = reads.liveShard(map, session, live.select());
+        return map.shards().stream().filter(s -> s.id().equals(shard)).findFirst()
+            .orElseThrow(() -> ShardException.refused("shard_unknown", shard));
+    }
+
     /** O mapa que o gateway está usando (renovado quando vencido). */
     public ShardMap map() {
         return maps.get();
