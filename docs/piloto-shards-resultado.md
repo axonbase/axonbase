@@ -1,6 +1,6 @@
 # Resultado da carga pequena do piloto de shards
 
-Rodada de 28/12/2026 no GCP (Google Cloud Platform), com o [plano do piloto](plano-piloto-shards.md) como referência. **12 critérios aprovados e 1 reprovado (disco).** O recurso continua experimental.
+Rodada de 28/12/2026 no GCP (Google Cloud Platform), com o [plano do piloto](plano-piloto-shards.md) como referência. **12 critérios aprovados e 1 reprovado (disco)**, confirmado numa segunda rodada de 2 horas. O recurso continua experimental.
 
 ## Arranjo
 
@@ -31,26 +31,32 @@ Primeira escrita confirmada após a queda do líder: 1.502 ms em `s0` e 739 ms e
 
 ## Disco
 
-O critério compara o maior uso entre os minutos 45 e 60 com o maior uso entre os minutos 30 e 45, e reprova acima de 20% de crescimento. Valores em MB (megabytes) da pasta inteira do nó:
+O critério reprova quando o maior uso depois do minuto 45 passa em mais de 20% o maior uso entre os minutos 30 e 45. Na rodada de 1 hora o `n2` chegou a 1.283 MB (megabytes). Como só o total tinha sido medido, houve uma segunda rodada.
 
-| Minuto | `n1` | `n2` | `n3` |
-|---|---|---|---|
-| 0 | 299 | 295 | 295 |
-| 18 | 487 | 404 | 404 |
-| 30 | 559 | 792 | 768 |
-| 39 | 783 | 960 | 932 |
-| 48 | 790 | 1.189 | 1.159 |
-| 57 | 790 | 1.283 | 1.088 |
+### Segunda rodada: 2 horas, medindo cada pasta
 
-O `n1` perdeu os dois processos nas quedas, por isso parou de crescer e não serve de evidência.
+Mesmo arranjo e mesma carga, com as quedas aos 40 e aos 80 minutos. Os outros critérios passaram de novo: 1.439.978 escritas confirmadas de 1.440.000, nenhuma perdida, 575.432 avisos conferidos sem falta, assinatura de volta em até 1.676 ms e primeira escrita em até 1.338 ms. (O conferidor foi chamado com os mínimos de 1 hora; os números também passam nos mínimos de 2 horas.) O disco reprovou.
 
-O que se sabe:
+Uso no `n2`, em MB:
 
-- A pasta medida inclui os logs de texto dos processos, com uma linha por requisição: 131 MB no `n2` ao fim da rodada. Eles crescem sempre e não são dados do banco de dados.
-- O log de replicação (Raft) é guardado por 30 minutos por padrão (`AXON_RAFT_RETAIN_MINUTES`). Somado à retenção de 15 minutos das partições, a janela de 30 a 60 minutos pode ter começado antes de o uso se estabilizar.
-- O `n3` caiu de 1.159 para 1.088 MB no fim, o que indica limpeza em andamento. O `n2` ainda crescia.
+| Minuto | Total | Log de escrita do RocksDB | Log de replicação de `s0` | Log de replicação de `s1` | Dados e outros | Logs de texto |
+|---|---|---|---|---|---|---|
+| 10 | 348 | 282 | 31 | 28 | 8 | 0 |
+| 30 | 622 | 422 | 100 | 91 | 8 | 0 |
+| 50 | 1.160 | 735 | 170 | 154 | 78 | 23 |
+| 70 | 1.427 | 853 | 244 | 156 | 103 | 70 |
+| 90 | 1.817 | 1.076 | 313 | 156 | 157 | 115 |
+| 110 | 2.252 | 1.318 | 383 | 155 | 235 | 160 |
+| 120 | 2.275 | 1.318 | 418 | 122 | 235 | 183 |
 
-O que não se sabe: quanto de cada parte (dados, log de replicação, logs de texto) explica o crescimento, porque a rodada mediu só o total e as VMs foram apagadas. **Vazamento de espaço não está descartado.** Para fechar o critério falta uma rodada mais longa, medindo cada pasta em separado.
+O que explica o crescimento:
+
+- **Log de escrita do RocksDB** (mais da metade do total). O motor não define `max_total_wal_size`, e pela documentação do RocksDB o teto padrão é de quatro vezes a soma dos buffers de escrita, o que aqui dá vários GB (gigabytes) por processo. A parada entre os minutos 110 e 120 é curta demais para indicar que o uso estabilizou.
+- **Log de replicação (Raft).** Com os três nós vivos ele é cortado e oscila entre 120 e 160 MB (`s1` no `n2`). Depois que um nó cai, o líder guarda até 1 milhão de entradas para ele (10 vezes `AXON_RAFT_RETAIN_ENTRIES`): foi o que aconteceu com `s0` no `n2` e, no `n3`, com `s1` depois do minuto 80. É o comportamento previsto no código.
+- **Dados e outros:** 235 MB aos 120 minutos, parados nos últimos 10.
+- **Logs de texto:** crescem sem parar, cerca de 2 MB por minuto, uma linha por requisição, sem rotação.
+
+Não apareceu vazamento: cada parte que cresceu tem uma causa identificada. Mas o disco **não estabiliza em 2 horas** com a configuração atual, e nenhum dos tetos foi visto sendo atingido. Para um piloto, falta limitar o log de escrita do RocksDB, rotacionar os logs de texto e dimensionar o disco para o caso de um nó fora.
 
 ## Defeitos achados antes da rodada
 
@@ -68,4 +74,4 @@ A revisão do conjunto, feita antes da carga, achou problemas que foram corrigid
   - um `DEFINE TTL` durante uma movimentação de slots não é barrado;
   - repetir um `DEFINE PARTITION` que falhou em parte é recusado se o shard que falhou já recebeu registros;
   - repetir um `DROP PARTITION ... AT` que falhou em parte para no primeiro shard que já não tem a partição.
-- Não foi testado: mais de 200 escritas por segundo, mais de 100 assinantes, rodada maior que 1 hora, religar o nó derrubado, falha de rede entre nós.
+- Não foi testado: mais de 200 escritas por segundo, mais de 100 assinantes, rodada maior que 2 horas, religar o nó derrubado, falha de rede entre nós.
