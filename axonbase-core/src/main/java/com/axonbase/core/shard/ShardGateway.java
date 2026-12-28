@@ -28,18 +28,23 @@ public final class ShardGateway implements AutoCloseable {
      * @param checkExplicitIds aceita record id escolhido em tabela dividida por outro campo, consultando os demais
      *                         shards antes (sem atomicidade)
      */
-    public record Options(Duration mapTtl, boolean checkExplicitIds) {
+    public record Options(Duration mapTtl, boolean checkExplicitIds, boolean experimental) {
 
         public static Options defaults() {
-            return new Options(Duration.ofSeconds(2), false);
+            return new Options(Duration.ofSeconds(2), false, false);
         }
 
         public Options withMapTtl(Duration ttl) {
-            return new Options(ttl, checkExplicitIds);
+            return new Options(ttl, checkExplicitIds, experimental);
         }
 
         public Options withCheckExplicitIds(boolean check) {
-            return new Options(mapTtl, check);
+            return new Options(mapTtl, check, experimental);
+        }
+
+        /** Liga os recursos do piloto experimental (ver docs/plano-piloto-shards.md). */
+        public Options withExperimental(boolean on) {
+            return new Options(mapTtl, checkExplicitIds, on);
         }
     }
 
@@ -65,6 +70,22 @@ public final class ShardGateway implements AutoCloseable {
         this.reads = new ReadPlanner(context);
         this.definitions = new DdlPlanner(context, store, maps);
         this.sagas = new SagaPlanner(context);
+    }
+
+    /** Se as partes experimentais do piloto de shards estão ligadas. */
+    public boolean experimental() {
+        return context.options.experimental();
+    }
+
+    /**
+     * O shard que atende uma assinatura {@code LIVE SELECT} (piloto experimental): o dono da chave, ou o shard base
+     * para uma tabela que não é dividida.
+     */
+    public ShardInfo liveShard(GatewaySession session, Statement.Live live) {
+        ShardMap map = maps.get();
+        String shard = reads.liveShard(map, session, live.select());
+        return map.shards().stream().filter(s -> s.id().equals(shard)).findFirst()
+            .orElseThrow(() -> ShardException.refused("shard_unknown", shard));
     }
 
     /** O mapa que o gateway está usando (renovado quando vencido). */
@@ -127,7 +148,7 @@ public final class ShardGateway implements AutoCloseable {
             case Statement.ShowSagaTransaction show -> sagas.show(map, session, piece.text());
             case Statement.Commit commit -> throw ShardException.refused("txn_unbalanced");
             case Statement.Cancel cancel -> throw ShardException.refused("txn_unbalanced");
-            default -> DdlPlanner.isDefinition(statement)
+            default -> DdlPlanner.isDefinition(statement) || definitions.broadcastsPartition(map, session, statement)
                 ? definitions.run(map, session, piece)
                 : run(map, session, plan(map, session, piece));
         };

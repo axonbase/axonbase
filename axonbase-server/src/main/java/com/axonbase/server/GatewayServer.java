@@ -1,5 +1,11 @@
 package com.axonbase.server;
 
+import org.eclipse.jetty.websocket.server.JettyWebSocketServlet;
+import org.eclipse.jetty.websocket.server.JettyWebSocketServletFactory;
+import org.eclipse.jetty.websocket.server.config.JettyWebSocketServletContainerInitializer;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.axonbase.common.AxonError;
 import com.axonbase.core.cluster.CommitOutcomeUnknownException;
 import com.axonbase.core.hlc.HlcTimestamp;
@@ -52,9 +58,15 @@ public final class GatewayServer implements AutoCloseable {
      * @param adminToken credencial das rotas de administração; vazia desliga todas elas
      * @param signin     endereços do shard base, para onde {@code /signin} é repassado
      */
-    public record Settings(String bind, int port, String adminToken, List<String> signin) {
+    public record Settings(String bind, int port, String adminToken, List<String> signin, int maxSockets) {
+        public static final int DEFAULT_MAX_SOCKETS = 1000;
+
         public Settings {
             signin = List.copyOf(signin);
+        }
+
+        public Settings(String bind, int port, String adminToken, List<String> signin) {
+            this(bind, port, adminToken, signin, DEFAULT_MAX_SOCKETS);
         }
     }
 
@@ -65,6 +77,8 @@ public final class GatewayServer implements AutoCloseable {
     private final Settings settings;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private Server jetty;
+    private ScheduledExecutorService liveChecks;
+    private final AtomicInteger sockets = new AtomicInteger();
     private int port;
 
     private GatewayServer(ShardGateway gateway, ShardMover mover, ShardMapStore store, ClusterBackup backups,
@@ -101,9 +115,42 @@ public final class GatewayServer implements AutoCloseable {
         context.addServlet(new ServletHolder(handler(this::map)), "/shard/v1/map");
         context.addServlet(new ServletHolder(handler(this::admin)), "/admin/shard/*");
         context.addServlet(new ServletHolder(handler(this::backup)), "/admin/backup/*");
+        if (gateway.experimental()) {
+            liveChecks = Executors.newScheduledThreadPool(2, task -> {
+                Thread thread = new Thread(task, "gateway-live");
+                thread.setDaemon(true);
+                return thread;
+            });
+            context.addServlet(new ServletHolder(live()), "/rpc/ws/*");
+            JettyWebSocketServletContainerInitializer.configure(context, (servlets, container) -> {
+            });
+        }
         jetty.setHandler(context);
         jetty.start();
         port = connector.getLocalPort();
+    }
+
+    /** A assinatura {@code LIVE SELECT} do piloto de shards, no mesmo caminho em que os nós servem WebSocket. */
+    private JettyWebSocketServlet live() {
+        return new JettyWebSocketServlet() {
+            @Override
+            protected void configure(JettyWebSocketServletFactory factory) {
+                factory.setIdleTimeout(Duration.ofMinutes(5));
+                factory.setCreator((request, response) -> {
+                    if (request.getHeader(ROLE_CAP_HEADER) != null) {
+                        return null;
+                    }
+                    String authorization = request.getHeader("Authorization");
+                    // a conexão é aceita antes de haver credencial: o teto limita o que um estranho consome
+                    if (sockets.incrementAndGet() > settings.maxSockets()) {
+                        sockets.decrementAndGet();
+                        return null;
+                    }
+                    return new GatewayLiveEndpoint(gateway, settings.signin(), http, liveChecks, authorization,
+                        sockets::decrementAndGet);
+                });
+            }
+        };
     }
 
     private interface Route {
@@ -324,6 +371,9 @@ public final class GatewayServer implements AutoCloseable {
     @Override
     public void close() {
         try {
+            if (liveChecks != null) {
+                liveChecks.shutdownNow();
+            }
             if (jetty != null) {
                 jetty.stop();
             }

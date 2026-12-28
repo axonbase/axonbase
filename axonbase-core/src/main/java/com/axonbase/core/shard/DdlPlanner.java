@@ -1,7 +1,9 @@
 package com.axonbase.core.shard;
 
+import com.axonbase.common.Messages;
 import com.axonbase.parser.AxonQl;
 import com.axonbase.parser.ast.Expr;
+import com.axonbase.parser.ast.PartitionCommand;
 import com.axonbase.parser.ast.Statement;
 import com.axonbase.value.AxonValue;
 
@@ -59,6 +61,16 @@ final class DdlPlanner {
             || statement instanceof Statement.CreateJks;
     }
 
+    /**
+     * No piloto experimental, partição e TTL de uma tabela dividida são definições como as outras: vão a todos os
+     * shards, e cada um expira os próprios registros.
+     */
+    boolean broadcastsPartition(ShardMap map, GatewaySession session, Statement statement) {
+        return context.options.experimental() && statement instanceof Statement.Partition partition
+            && GatewayRules.databaseSharded(map, session)
+            && GatewayRules.sharded(map, session, partition.command().table());
+    }
+
     AxonValue run(ShardMap map, GatewaySession session, ScriptStatements.Piece piece) {
         GatewayRules.requireNoMigration(map);
         Statement statement = piece.statement();
@@ -97,8 +109,20 @@ final class DdlPlanner {
                 .forEach(operation -> checkOperation(map, session, alter.name(), operation));
             case Statement.CreateDataRule rule -> keys(map, session).forEach((table, key) ->
                 requireKeyOutsideRule(rule, key));
+            case Statement.Partition partition -> checkPartition(partition.command());
             default -> {
             }
+        }
+    }
+
+    /** A camada fria fica fora do piloto, e a listagem de um shard só mostraria parte das partições. */
+    private static void checkPartition(PartitionCommand command) {
+        if (command instanceof PartitionCommand.Move
+            || command instanceof PartitionCommand.Define define && define.coldAfterMillis() != null) {
+            throw ShardException.refused("sharded_cold", command.table());
+        }
+        if (command instanceof PartitionCommand.Show) {
+            throw ShardException.refused("sharded_show_partitions", command.table());
         }
     }
 
@@ -320,6 +344,7 @@ final class DdlPlanner {
     private AxonValue broadcast(ShardMap map, GatewaySession session, String text) {
         List<String> done = new ArrayList<>();
         AxonValue result = null;
+        RuntimeException nothingThere = null;
         for (String shard : map.shardIds()) {
             try {
                 AxonValue reply = context.send(map, Plan.Part.of(shard, text), session, false);
@@ -328,6 +353,10 @@ final class DdlPlanner {
                 }
                 done.add(shard);
             } catch (RuntimeException e) {
+                if (alreadyRemoved(text, e)) {
+                    nothingThere = e;
+                    continue;
+                }
                 if (done.isEmpty()) {
                     throw e;
                 }
@@ -335,7 +364,24 @@ final class DdlPlanner {
                     ShardMessages.get("partial_definition", done, shard, e.getMessage()), e);
             }
         }
+        if (done.isEmpty() && nothingThere != null) {
+            throw nothingThere;
+        }
         return result;
+    }
+
+    /**
+     * O shard respondeu que não há o que remover: numa repetição de uma remoção que falhou em parte, quem já removeu
+     * não pode impedir os outros.
+     */
+    private static boolean alreadyRemoved(String text, RuntimeException failure) {
+        for (Statement statement : AxonQl.parse(text).statements()) {
+            if (statement instanceof Statement.Partition partition
+                && partition.command() instanceof PartitionCommand.DropTtl drop) {
+                return Messages.get("ttl_not_defined", drop.table()).equals(failure.getMessage());
+            }
+        }
+        return false;
     }
 
     private void record(GatewaySession session, Statement statement) {

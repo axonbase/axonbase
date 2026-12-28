@@ -6,6 +6,8 @@ A versão 0.9.0 reescreve o caminho de armazenamento e de consulta de um único 
 
 O log de escrita antecipada (WAL, Write-Ahead Log) do RocksDB fica sempre ligado. A variável opcional `AXON_STORAGE_SYNC` (ou a propriedade `-Daxon.storage.sync`) escolhe quando o sistema operacional é forçado a gravar esse log em disco com fsync.
 
+O WAL de cada processo tem teto de 512 MB (megabytes). Ao passar dele, o RocksDB grava em tabelas o que está só na memória e apaga os arquivos antigos.
+
 | Valor | Comportamento | Perda possível |
 |---|---|---|
 | `batch` (padrão) | fsync em segundo plano a cada 1 segundo | até cerca de 1 segundo de escritas, apenas em queda do sistema operacional ou da energia |

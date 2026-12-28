@@ -145,6 +145,23 @@ COMMIT SAGA transferencia WITH CORRELATION 'p-1';
 
 Cada shard registra os próprios passos. `COMMIT` e `CANCEL` vão a todos os shards em que a saga está aberta, então qualquer gateway consegue terminar uma saga que outro começou. `CANCEL` compensa cada shard e é recusado durante uma movimentação de slots. A saga **não é atômica**: leitores veem estados intermediários, e uma queda no meio deixa a saga aberta até alguém concluí-la ou cancelá-la. `INSERT` dentro de saga é recusado porque a saga nativa não registra os passos dele.
 
+#### Pagamento junto com o pedido
+
+Divida as duas tabelas pela mesma chave. Pedido e pagamento do mesmo cliente caem no mesmo shard, e o bloco é uma transação comum, sem SAGA. A chave de idempotência entra num índice `UNIQUE` junto com a chave de shard.
+
+```sql
+DEFINE TABLE pedido SHARD BY cliente_id;
+DEFINE TABLE pagamento SHARD BY cliente_id;
+DEFINE INDEX pagamento_idem ON TABLE pagamento COLUMNS cliente_id, chave UNIQUE;
+
+BEGIN;
+CREATE pedido SET cliente_id = 'c1', numero = 'p1', total = 50;
+CREATE pagamento SET cliente_id = 'c1', pedido = 'p1', valor = 50, chave = 'abc';
+COMMIT;
+```
+
+O gateway recusa um record id escolhido pelo cliente em tabela dividida por outro campo, então o pedido é referenciado por um campo próprio (`numero`).
+
 ## Carimbo de tempo entre shards
 
 Toda mensagem entre gateway e shard leva o carimbo do relógio híbrido, o HLC (Hybrid Logical Clock), nos dois sentidos, com a regra de recebimento do [plano](plano-escala-e0-e5.md#carimbo-de-tempo-dos-lotes). Se uma escrita B é enviada depois que o mesmo gateway recebeu a confirmação de A, o carimbo de B é maior, mesmo em shards diferentes. Entre gateways diferentes, o cliente preserva a ordem devolvendo o cabeçalho `Axon-HLC` da última resposta. Sem ele, a ordem entre gateways vale até o desvio dos relógios.
@@ -240,6 +257,8 @@ AXON_GATEWAY_SHARDS='s0=http://a1:8000,http://a2:8000,http://a3:8000;s1=http://b
 | `AXON_GATEWAY_MAP_TTL_MS` | 2000 | validade da cópia do mapa |
 | `AXON_GATEWAY_DEADLINE_MS` | 15000 | tempo máximo de uma requisição a um shard |
 | `AXON_GATEWAY_EXPLICIT_IDS` | `refuse` | `check` aceita record id escolhido em tabela dividida por outro campo |
+| `AXON_GATEWAY_MAX_SOCKETS` | 1000 | conexões WebSocket abertas ao mesmo tempo, no piloto |
+| `AXON_GATEWAY_EXPERIMENTAL` | desligado | `true` liga o piloto experimental (veja a seção abaixo) |
 
 O gateway não tem TLS próprio: ponha-o atrás de um balanceador que termine a conexão cifrada, ou numa rede privada. Rode **uma** instância das rotas de administração por vez.
 
@@ -278,6 +297,14 @@ Se alguma base tiver partições na camada fria, defina `AXON_COLD_DIR` ou `AXON
 ### Portão de carga
 
 O roteiro opt-in em [scripts/shard-gates/run.sh](../scripts/shard-gates/run.sh) mede a ingestão com um shard e com três, em máquinas separadas, e aprova quando a razão é de pelo menos 2,4.
+
+## Piloto experimental
+
+`AXON_GATEWAY_EXPERIMENTAL=true` liga três recursos que ainda não foram usados em produção. Sem a variável, valem as recusas descritas acima.
+
+- **Partição por tempo e TTL em tabela dividida:** a definição vai a todos os shards. Se um deles falhar, o gateway informa quem já recebeu (`PARTIAL_WRITE`) e repetir o comando completa. A exceção é o `DEFINE PARTITION` quando o shard que falhou recebeu registros antes da repetição: a partição exige tabela vazia, então esses registros precisam ser apagados antes. A camada fria e o `SHOW PARTITIONS` continuam recusados pelo gateway, e os slots de uma tabela que expira não podem ser movidos.
+- **`LIVE SELECT` em um shard:** o gateway aceita WebSocket em `/rpc/ws`, só com `signin`, `authenticate`, `use`, uma assinatura `LIVE SELECT` por conexão e `kill`. Em tabela dividida a condição precisa fixar a chave de shard (`WHERE cliente_id = 'c1'`). Quando o líder do shard muda, o nó cai ou os slots se movem, o gateway fecha a conexão com o código 1012: o cliente assina de novo e relê o que pode ter perdido no intervalo.
+- **Pagamento junto com o pedido:** não depende da variável; veja [Transações e sagas](#transações-e-sagas).
 
 ## Compatibilidade
 

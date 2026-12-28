@@ -94,6 +94,7 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
         }
     }
 
+    private static final long MAX_WAL_BYTES = 512L << 20;
     private static final String DATA_CF = "data";
     private static final String VERSIONS_CF = "versions";
     private static final int STRIPES = 1024;
@@ -215,13 +216,16 @@ public final class RocksDbBackend implements VersionedKvBackend, AutoCloseable {
 
     // ---- options factory (auto-ajuste pelo hardware/container) ----
 
-    private static DBOptions defaultDbOptions() {
+    static DBOptions defaultDbOptions() {
         int cores = Math.max(2, Runtime.getRuntime().availableProcessors());
         return new DBOptions()
             .setCreateIfMissing(true)
             .setIncreaseParallelism(cores)
             .setMaxBackgroundJobs(cores)
             .setEnablePipelinedWrite(true)
+            // Sem teto, uma coluna pouco escrita segura os arquivos antigos do WAL por vários gigabytes.
+            // Ao passar do teto, o RocksDB descarrega essa coluna e apaga os arquivos.
+            .setMaxTotalWalSize(MAX_WAL_BYTES)
             .setBytesPerSync(1L << 20)
             .setWalBytesPerSync(1L << 20);
     }

@@ -3,6 +3,8 @@ package com.axonbase.core.shard;
 import com.axonbase.core.hlc.ClockDriftException;
 import com.axonbase.core.hlc.HybridClock;
 import com.axonbase.value.AxonJson;
+import com.axonbase.parser.AxonQl;
+import com.axonbase.parser.ast.Statement;
 import com.axonbase.value.AxonValue;
 
 import java.math.BigDecimal;
@@ -88,6 +90,7 @@ public final class ShardMover {
     public ShardMap move(List<SlotRange> ranges, String target) {
         ShardMap map = store.require();
         if (map.migration().isEmpty()) {
+            requireNoExpiringTable(map);
             ShardMap next = map.startMigration(ranges, target);
             requireNoOpenSaga(map, next.migration().orElseThrow().source());
             if (!store.compareAndSet(map.epoch(), next)) {
@@ -101,6 +104,36 @@ public final class ShardMover {
             }
         }
         return resume();
+    }
+
+    /**
+     * A movimentação só troca o dono quando origem e destino têm os mesmos registros: com registros vencendo durante a
+     * cópia, a conferência falharia no meio. No piloto, tabela que expira tem número fixo de shards.
+     */
+    private void requireNoExpiringTable(ShardMap map) {
+        // todos os shards: uma definição que falhou em parte deixa a regra só em alguns
+        for (String shard : map.shardIds()) {
+            requireNoExpiringTable(map, shard);
+        }
+    }
+
+    private void requireNoExpiringTable(ShardMap map, String shard) {
+        for (AxonValue item : send(client(map, shard), ShardRequest.definitions()).asArray()) {
+            Map<String, AxonValue> command = item.asObject();
+            String text = command.get("definition").asString();
+            if (!text.startsWith("DEFINE PARTITION") && !text.startsWith("DEFINE TTL")) {
+                continue;
+            }
+            for (Statement statement : AxonQl.parse(text).statements()) {
+                if (statement instanceof Statement.Partition partition) {
+                    ShardMap.TableKey table = new ShardMap.TableKey(command.get("ns").asString(),
+                        command.get("db").asString(), partition.command().table());
+                    if (map.tables().containsKey(table)) {
+                        throw ShardException.refused("move_expiring_table", table.table());
+                    }
+                }
+            }
+        }
     }
 
     /** Leva a movimentação em curso até o fim, tomando o lugar de quem a conduzia. */
