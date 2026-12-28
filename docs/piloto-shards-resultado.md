@@ -51,12 +51,18 @@ Uso no `n2`, em MB:
 
 O que explica o crescimento:
 
-- **Log de escrita do RocksDB** (mais da metade do total). O motor não define `max_total_wal_size`, e pela documentação do RocksDB o teto padrão é de quatro vezes a soma dos buffers de escrita, o que aqui dá vários GB (gigabytes) por processo. A parada entre os minutos 110 e 120 é curta demais para indicar que o uso estabilizou.
+- **Log de escrita do RocksDB** (mais da metade do total). Nesta rodada o motor não definia `max_total_wal_size`, e pela documentação do RocksDB o teto padrão é de quatro vezes a soma dos buffers de escrita, o que aqui dá vários GB (gigabytes) por processo. A parada entre os minutos 110 e 120 é curta demais para indicar que o uso estabilizou.
 - **Log de replicação (Raft).** Com os três nós vivos ele é cortado e oscila entre 120 e 160 MB (`s1` no `n2`). Depois que um nó cai, o líder guarda até 1 milhão de entradas para ele (10 vezes `AXON_RAFT_RETAIN_ENTRIES`): foi o que aconteceu com `s0` no `n2` e, no `n3`, com `s1` depois do minuto 80. É o comportamento previsto no código.
 - **Dados e outros:** 235 MB aos 120 minutos, parados nos últimos 10.
 - **Logs de texto:** crescem sem parar, cerca de 2 MB por minuto, uma linha por requisição, sem rotação.
 
-Não apareceu vazamento: cada parte que cresceu tem uma causa identificada. Mas o disco **não estabiliza em 2 horas** com a configuração atual, e nenhum dos tetos foi visto sendo atingido. Para um piloto, falta limitar o log de escrita do RocksDB, rotacionar os logs de texto e dimensionar o disco para o caso de um nó fora.
+Não apareceu vazamento: cada parte que cresceu tem uma causa identificada. Mas o disco **não estabiliza em 2 horas** com a configuração atual, e nenhum dos tetos foi visto sendo atingido. Para um piloto, falta confirmar em carga o teto do log de escrita (abaixo), rotacionar os logs de texto e dimensionar o disco para o caso de um nó fora.
+
+### Teto do log de escrita e rodada interrompida
+
+Depois da segunda rodada, o motor passou a limitar o log de escrita do RocksDB a 512 MB por processo (commit `18513a5`). A suíte completa de testes passou no GCP com a mudança.
+
+Uma terceira rodada de 2 horas foi iniciada para medir o efeito e interrompida a pedido, com a última amostra no minuto 60. **Ela não mostra se o teto funciona em carga:** até ali o log de escrita por nó (679 a 734 MB, somando os dois processos) ficou praticamente igual ao da segunda rodada sem o teto (679 a 735 MB), porque o limite ainda não tinha sido atingido. A diferença só poderia aparecer depois desse ponto. O critério de disco continua reprovado.
 
 ## Defeitos achados antes da rodada
 
