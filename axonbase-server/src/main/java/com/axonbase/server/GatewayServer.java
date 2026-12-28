@@ -5,6 +5,7 @@ import org.eclipse.jetty.websocket.server.JettyWebSocketServletFactory;
 import org.eclipse.jetty.websocket.server.config.JettyWebSocketServletContainerInitializer;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.axonbase.common.AxonError;
 import com.axonbase.core.cluster.CommitOutcomeUnknownException;
 import com.axonbase.core.hlc.HlcTimestamp;
@@ -57,9 +58,15 @@ public final class GatewayServer implements AutoCloseable {
      * @param adminToken credencial das rotas de administração; vazia desliga todas elas
      * @param signin     endereços do shard base, para onde {@code /signin} é repassado
      */
-    public record Settings(String bind, int port, String adminToken, List<String> signin) {
+    public record Settings(String bind, int port, String adminToken, List<String> signin, int maxSockets) {
+        public static final int DEFAULT_MAX_SOCKETS = 1000;
+
         public Settings {
             signin = List.copyOf(signin);
+        }
+
+        public Settings(String bind, int port, String adminToken, List<String> signin) {
+            this(bind, port, adminToken, signin, DEFAULT_MAX_SOCKETS);
         }
     }
 
@@ -71,6 +78,7 @@ public final class GatewayServer implements AutoCloseable {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private Server jetty;
     private ScheduledExecutorService liveChecks;
+    private final AtomicInteger sockets = new AtomicInteger();
     private int port;
 
     private GatewayServer(ShardGateway gateway, ShardMover mover, ShardMapStore store, ClusterBackup backups,
@@ -133,7 +141,13 @@ public final class GatewayServer implements AutoCloseable {
                         return null;
                     }
                     String authorization = request.getHeader("Authorization");
-                    return new GatewayLiveEndpoint(gateway, settings.signin(), http, liveChecks, authorization);
+                    // a conexão é aceita antes de haver credencial: o teto limita o que um estranho consome
+                    if (sockets.incrementAndGet() > settings.maxSockets()) {
+                        sockets.decrementAndGet();
+                        return null;
+                    }
+                    return new GatewayLiveEndpoint(gateway, settings.signin(), http, liveChecks, authorization,
+                        sockets::decrementAndGet);
                 });
             }
         };

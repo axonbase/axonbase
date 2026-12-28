@@ -63,6 +63,27 @@ class RaftShardLiveTest {
         }
     }
 
+    @Test
+    void liderSemMaioriaDesconectaOCliente(@TempDir Path dir) throws Exception {
+        try (RaftShard shard = RaftShard.start(dir, "s0", "segredo")) {
+            sql(shard.leader(), "DEFINE TABLE posicao");
+            Map<String, String> env = Map.of("AXON_GATEWAY_SHARDS", "s0=" + String.join(",", shard.endpoints()),
+                "AXON_GATEWAY_PORT", "0", "AXON_SHARD_SECRET", "segredo", "AXON_GATEWAY_EXPERIMENTAL", "true",
+                "AXON_GATEWAY_DEADLINE_MS", "10000");
+            try (GatewayServer gateway = GatewayMain.start(GatewayMain.Config.from(env));
+                 RpcSocket socket = RpcSocket.open(gateway.port())) {
+                socket.call("use", "[\"n\",\"d\"]");
+                assertTrue(socket.call("query", "[\"LIVE SELECT * FROM posicao\"]").contains("\"result\""));
+                RaftShard.Node leader = shard.leader();
+
+                // os dois seguidores caem: o líder continua de pé, mas não confirma mais nada
+                shard.nodes.stream().filter(n -> n != leader).toList().forEach(shard::stop);
+
+                assertEquals(1012, socket.closed.poll(10, TimeUnit.SECONDS));
+            }
+        }
+    }
+
     private static void sql(RaftShard.Node node, String text) throws Exception {
         HttpResponse<String> answer = HttpClient.newHttpClient().send(HttpRequest.newBuilder(
                 URI.create(node.endpoint() + "/sql")).header("Axon-Ns", "n").header("Axon-Db", "d")

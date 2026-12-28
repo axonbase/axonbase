@@ -10,6 +10,7 @@ import com.axonbase.value.AxonJson;
 import com.axonbase.value.AxonValue;
 import org.eclipse.jetty.websocket.api.Session;
 import org.eclipse.jetty.websocket.api.WebSocketAdapter;
+import org.eclipse.jetty.websocket.api.WriteCallback;
 
 import java.io.IOException;
 import java.net.URI;
@@ -30,6 +31,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Um cliente WebSocket do gateway (piloto experimental de shards): aceita só o necessário para uma assinatura
@@ -44,6 +46,10 @@ final class GatewayLiveEndpoint extends WebSocketAdapter {
     static final int RESUBSCRIBE = 1012;
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final long CHECK_MILLIS = 1000;
+    /** Avisos esperando um cliente lento antes de o gateway desistir dele. */
+    private static final int PENDING_LIMIT = 1000;
+    /** Conferências seguidas sem o líder responder antes de fechar: uma falha isolada não derruba ninguém. */
+    private static final int MISSES_LIMIT = 2;
 
     private final ShardGateway gateway;
     private final List<String> signin;
@@ -55,9 +61,15 @@ final class GatewayLiveEndpoint extends WebSocketAdapter {
     private String authorization;
     private volatile Upstream upstream;
     private ScheduledFuture<?> check;
+    private final Outbox outbox = new Outbox(this::write, PENDING_LIMIT, this::abandon);
+    private final AtomicBoolean checking = new AtomicBoolean();
+    private final AtomicBoolean finished = new AtomicBoolean();
+    private final Runnable onFinish;
+    private int misses;
 
     GatewayLiveEndpoint(ShardGateway gateway, List<String> signin, HttpClient http, ScheduledExecutorService checks,
-                        String authorization) {
+                        String authorization, Runnable onFinish) {
+        this.onFinish = onFinish;
         this.gateway = gateway;
         this.signin = signin;
         this.http = http;
@@ -144,15 +156,16 @@ final class GatewayLiveEndpoint extends WebSocketAdapter {
         Upstream next = new Upstream(shard, leader(shard));
         boolean keep = false;
         try {
+            // o banco vem antes: o nó confere o escopo do token contra o banco escolhido
+            requireResult(next.call(request("use", text(namespace), text(database))));
             if (authorization != null && authorization.startsWith("Bearer ")) {
                 requireResult(next.call(request("authenticate", AxonValue.str(authorization.substring(7)))));
             }
-            requireResult(next.call(request("use", text(namespace), text(database))));
             String reply = next.call(message);
             keep = AxonJson.parseDocument(reply).asObject().containsKey("result");
             if (keep) {
                 upstream = next;
-                check = checks.scheduleWithFixedDelay(() -> verify(next, session(vars), live),
+                check = checks.scheduleWithFixedDelay(() -> startCheck(next, vars, live),
                     CHECK_MILLIS, CHECK_MILLIS, TimeUnit.MILLISECONDS);
             }
             send(reply);
@@ -180,18 +193,50 @@ final class GatewayLiveEndpoint extends WebSocketAdapter {
         send(reply);
     }
 
+    /** Cada conferência corre na própria thread: um cliente ou nó lento não atrasa os outros. */
+    private void startCheck(Upstream current, Map<String, AxonValue> vars, Statement.Live live) {
+        if (checking.compareAndSet(false, true)) {
+            Thread.ofVirtual().start(() -> {
+                try {
+                    verify(current, session(vars), live);
+                } finally {
+                    checking.set(false);
+                }
+            });
+        }
+    }
+
     /** Fecha a conexão quando o nó assinado deixou de ser o lugar certo. */
     private void verify(Upstream current, GatewaySession session, Statement.Live live) {
-        try {
-            if (gateway.liveShard(session, live).id().equals(current.shard.id()) && leads(current)) {
-                // o ping mantém as duas pontas abertas enquanto não há avisos
-                current.socket.sendPing(ByteBuffer.allocate(0));
+        // o líder primeiro: ler o mapa pode esperar o prazo inteiro quando o grupo de metadados está sem maioria
+        if (!leads(current)) {
+            if (++misses < MISSES_LIMIT) {
                 return;
             }
-        } catch (RuntimeException e) {
-            // sem resposta, ou a chave não tem mais um dono único
+        } else {
+            misses = 0;
+            try {
+                if (gateway.liveShard(session, live).id().equals(current.shard.id())) {
+                    ping(current);
+                    return;
+                }
+            } catch (RuntimeException e) {
+                // a chave não tem mais um dono único, ou o mapa não pôde ser lido
+            }
         }
         drop(current);
+    }
+
+    /** O ping mantém as duas pontas abertas enquanto não há avisos. */
+    private void ping(Upstream current) {
+        current.socket.sendPing(ByteBuffer.allocate(0));
+        try {
+            if (isConnected()) {
+                getRemote().sendPing(ByteBuffer.allocate(0));
+            }
+        } catch (IOException gone) {
+            release();
+        }
     }
 
     private void drop(Upstream current) {
@@ -219,7 +264,7 @@ final class GatewayLiveEndpoint extends WebSocketAdapter {
 
     private String leader(ShardInfo shard) {
         for (String endpoint : shard.endpoints()) {
-            if (shard.endpoints().size() == 1 || role(endpoint).contains("\"LEADER\"")) {
+            if (shard.endpoints().size() == 1 || ready(endpoint).contains("\"LEADER\"")) {
                 return endpoint;
             }
         }
@@ -227,15 +272,21 @@ final class GatewayLiveEndpoint extends WebSocketAdapter {
     }
 
     private boolean leads(Upstream current) {
-        // shard de um nó só não elege ninguém: basta ele responder
-        String answer = role(current.endpoint);
+        // shard de um nó só não elege ninguém: basta ele estar pronto
+        String answer = ready(current.endpoint);
         return current.shard.endpoints().size() == 1 ? !answer.isEmpty() : answer.contains("\"LEADER\"");
     }
 
-    private String role(String endpoint) {
+    /**
+     * A resposta de {@code /ready}, ou vazio quando o nó não está pronto. Um líder sem maioria não renuncia: continua
+     * a se declarar líder, mas responde 503.
+     */
+    private String ready(String endpoint) {
         try {
-            return http.send(HttpRequest.newBuilder(URI.create(endpoint.replaceAll("/+$", "") + "/ready"))
-                .timeout(Duration.ofSeconds(2)).build(), HttpResponse.BodyHandlers.ofString()).body();
+            HttpResponse<String> answer = http.send(HttpRequest.newBuilder(
+                    URI.create(endpoint.replaceAll("/+$", "") + "/ready")).timeout(Duration.ofSeconds(2)).build(),
+                HttpResponse.BodyHandlers.ofString());
+            return answer.statusCode() == 200 ? answer.body() : "";
         } catch (IOException down) {
             return "";
         } catch (InterruptedException e) {
@@ -281,26 +332,53 @@ final class GatewayLiveEndpoint extends WebSocketAdapter {
         send(AxonJson.write(AxonValue.object(frame)));
     }
 
-    private synchronized void send(String payload) {
+    private void send(String payload) {
+        outbox.send(payload);
+    }
+
+    private void write(String payload, Runnable done) {
         if (!isConnected()) {
+            done.run();
             return;
         }
-        try {
-            getRemote().sendString(payload);
-        } catch (IOException e) {
-            release();
+        getRemote().sendString(payload, new WriteCallback() {
+            @Override
+            public void writeSuccess() {
+                done.run();
+            }
+
+            @Override
+            public void writeFailed(Throwable cause) {
+                done.run();
+            }
+        });
+    }
+
+    /** O cliente não está lendo: corta a conexão em vez de acumular. */
+    private void abandon() {
+        release();
+        Session client = getSession();
+        if (client != null) {
+            client.disconnect();
+        }
+    }
+
+    private void finish() {
+        release();
+        if (finished.compareAndSet(false, true)) {
+            onFinish.run();
         }
     }
 
     @Override
     public void onWebSocketClose(int status, String reason) {
-        release();
+        finish();
         super.onWebSocketClose(status, reason);
     }
 
     @Override
     public void onWebSocketError(Throwable cause) {
-        release();
+        finish();
         super.onWebSocketError(cause);
     }
 

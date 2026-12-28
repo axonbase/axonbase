@@ -39,7 +39,7 @@ public final class GatewayMain {
      */
     record Config(List<String> meta, List<ShardInfo> bootstrap, String user, String password, String bind, int port,
                   String adminToken, Duration mapTtl, Duration deadline, boolean checkExplicitIds,
-                  String shardSecret, boolean experimental) {
+                  String shardSecret, boolean experimental, int maxSockets) {
 
         static Config from(Map<String, String> env) {
             List<ShardInfo> bootstrap = shards(env.getOrDefault("AXON_GATEWAY_SHARDS", ""));
@@ -63,7 +63,9 @@ public final class GatewayMain {
                 Duration.ofMillis(number(env, "AXON_GATEWAY_MAP_TTL_MS", 2_000)),
                 Duration.ofMillis(number(env, "AXON_GATEWAY_DEADLINE_MS", 15_000)), explicit.equals("check"),
                 env.getOrDefault(ShardHttp.SECRET_VARIABLE, "").trim(),
-                "true".equals(env.getOrDefault("AXON_GATEWAY_EXPERIMENTAL", "").trim()));
+                "true".equals(env.getOrDefault("AXON_GATEWAY_EXPERIMENTAL", "").trim()),
+                Integer.parseInt(env.getOrDefault("AXON_GATEWAY_MAX_SOCKETS",
+                    String.valueOf(GatewayServer.Settings.DEFAULT_MAX_SOCKETS)).trim()));
         }
 
         /**
@@ -143,7 +145,8 @@ public final class GatewayMain {
                 secret))
             .toList(), config.deadline());
         return GatewayServer.start(gateway, mover, store, backups,
-            new GatewayServer.Settings(config.bind(), config.port(), config.adminToken(), config.meta()));
+            new GatewayServer.Settings(config.bind(), config.port(), config.adminToken(), config.meta(),
+                config.maxSockets()));
     }
 
     static void run(Map<String, String> env) throws Exception {

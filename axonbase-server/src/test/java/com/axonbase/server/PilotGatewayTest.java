@@ -1,5 +1,6 @@
 package com.axonbase.server;
 
+import com.axonbase.core.Session;
 import com.axonbase.core.engine.Datastore;
 import com.axonbase.core.partition.PartitionMaintenance;
 import com.axonbase.value.AxonJson;
@@ -32,6 +33,7 @@ class PilotGatewayTest {
 
     private final List<AxonServer> shards = new ArrayList<>();
     private GatewayServer gateway;
+    private final Map<String, String> extra = new LinkedHashMap<>();
 
     @AfterEach
     void stop() throws Exception {
@@ -66,6 +68,7 @@ class PilotGatewayTest {
         if (experimental) {
             env.put("AXON_GATEWAY_EXPERIMENTAL", "true");
         }
+        env.putAll(extra);
         gateway = GatewayMain.start(GatewayMain.Config.from(env));
     }
 
@@ -346,6 +349,71 @@ class PilotGatewayTest {
             assertEquals(200, back.statusCode(), back.body());
 
             assertEquals(1012, socket.closed.poll(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void repetirDropTtlParcialCompleta() throws Exception {
+        cluster(true);
+        sql("DEFINE TABLE pedido SHARD BY cliente_id");
+        sql("DEFINE FIELD quando ON TABLE pedido TYPE datetime");
+        sql("DEFINE TTL ON TABLE pedido FIELD quando AFTER 1h");
+        // como se o primeiro shard já tivesse removido e o outro não
+        ok(shards.get(0).port(), "DROP TTL ON TABLE pedido");
+
+        sql("DROP TTL ON TABLE pedido");
+
+        // em nenhum shard sobrou a regra: repetir de novo é erro, como num nó só
+        HttpResponse<String> again = post(gateway.port(), "/sql", "DROP TTL ON TABLE pedido", Map.of());
+        assertTrue(again.statusCode() != 200, again.body());
+    }
+
+    @Test
+    void movimentacaoRecusaSeQualquerShardExpira() throws Exception {
+        cluster(true);
+        sql("DEFINE TABLE pedido SHARD BY cliente_id");
+        sql("DEFINE FIELD quando ON TABLE pedido TYPE datetime");
+        ok(shards.get(1).port(), "DEFINE TTL ON TABLE pedido FIELD quando AFTER 1h");
+
+        HttpResponse<String> moved = post(gateway.port(), "/admin/shard/move",
+            "{\"slots\":\"0-699\",\"target\":\"s1\"}", Map.of("Authorization", "Bearer token-de-teste"));
+
+        assertTrue(moved.body().contains("REFUSED"), moved.body());
+    }
+
+    @Test
+    void conexoesAlemDoLimiteSaoRecusadas() throws Exception {
+        extra.put("AXON_GATEWAY_MAX_SOCKETS", "1");
+        cluster(true);
+        try (RpcSocket first = RpcSocket.open(gateway.port())) {
+            assertThrows(ExecutionException.class, () -> RpcSocket.open(gateway.port()));
+        }
+    }
+
+    @Test
+    void usuarioDoBancoDeDadosAssina() throws Exception {
+        Datastore ds = Datastore.memory();
+        Session setup = Session.create();
+        setup.namespace("n");
+        setup.database("d");
+        ds.execute("DEFINE TABLE posicao", setup, null);
+        ds.execute("DEFINE USER app ON DATABASE PASSWORD \"senha-de-teste\" ROLES admin", setup, null);
+        AxonServer server = AxonServer.startRandomPort(ds, "segredo-de-teste", "root", "raiz-de-teste", true);
+        server.shardSecret(SECRET);
+        shards.add(server);
+        gateway = GatewayMain.start(GatewayMain.Config.from(Map.of(
+            "AXON_GATEWAY_SHARDS", "s0=http://127.0.0.1:" + server.port(), "AXON_GATEWAY_PORT", "0",
+            "AXON_SHARD_SECRET", SECRET, "AXON_GATEWAY_SHARD_USER", "root",
+            "AXON_GATEWAY_SHARD_PASS", "raiz-de-teste", "AXON_GATEWAY_EXPERIMENTAL", "true",
+            "AXON_GATEWAY_DEADLINE_MS", "10000")));
+
+        try (RpcSocket socket = RpcSocket.open(gateway.port())) {
+            String token = socket.call("signin",
+                "[{\"user\":\"app\",\"pass\":\"senha-de-teste\",\"ns\":\"n\",\"db\":\"d\"}]");
+            assertTrue(token.contains("\"result\""), token);
+            socket.call("use", "[\"n\",\"d\"]");
+            String reply = socket.call("query", "[\"LIVE SELECT * FROM posicao\"]");
+            assertTrue(reply.contains("\"result\""), reply);
         }
     }
 

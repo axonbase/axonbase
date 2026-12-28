@@ -111,7 +111,14 @@ public final class ShardMover {
      * cópia, a conferência falharia no meio. No piloto, tabela que expira tem número fixo de shards.
      */
     private void requireNoExpiringTable(ShardMap map) {
-        for (AxonValue item : send(client(map, map.home().id()), ShardRequest.definitions()).asArray()) {
+        // todos os shards: uma definição que falhou em parte deixa a regra só em alguns
+        for (String shard : map.shardIds()) {
+            requireNoExpiringTable(map, shard);
+        }
+    }
+
+    private void requireNoExpiringTable(ShardMap map, String shard) {
+        for (AxonValue item : send(client(map, shard), ShardRequest.definitions()).asArray()) {
             Map<String, AxonValue> command = item.asObject();
             String text = command.get("definition").asString();
             if (!text.startsWith("DEFINE PARTITION") && !text.startsWith("DEFINE TTL")) {

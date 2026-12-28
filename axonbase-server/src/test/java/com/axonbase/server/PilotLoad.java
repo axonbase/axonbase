@@ -141,6 +141,10 @@ public final class PilotLoad {
     // ------------------------------------------------------------------
 
     private void run() throws Exception {
+        // restos de outra rodada entrariam no veredito
+        if (Files.exists(out.resolve("amostras.csv")) || Files.exists(out.resolve("escritas.csv"))) {
+            throw new IllegalStateException(out + " já tem uma rodada; use outro --out");
+        }
         signin();
         for (String definition : new String[] {
             "DEFINE TABLE pedido SHARD BY cliente_id", "DEFINE TABLE pagamento SHARD BY cliente_id",
@@ -181,6 +185,8 @@ public final class PilotLoad {
         workers.shutdown();
         workers.awaitTermination(30, TimeUnit.SECONDS);
         save();
+        // marcador de rodada completa
+        Files.writeString(out.resolve("fim.txt"), number("seconds", 3600) + "\n");
     }
 
     private void generate(ExecutorService workers) throws InterruptedException {
@@ -211,10 +217,15 @@ public final class PilotLoad {
         System.out.println("PILOTO escritas puladas pelo gerador: " + skipped.get());
     }
 
+    /** As quatro posições de cada grupo de cinco escritas percorrem todos os clientes, um depois do outro. */
+    static int positionClient(long id) {
+        return (int) ((id / 5 * 4 + id % 5 - 1) % CLIENTS);
+    }
+
     /** Uma em cada cinco escritas é um pedido com pagamento; as outras são posições. */
     private void write(long id) {
         boolean order = id % 5 == 0;
-        int client = (int) (order ? id / 5 % CLIENTS : id % CLIENTS);
+        int client = order ? (int) (id / 5 % CLIENTS) : positionClient(id);
         String owner = "cliente_id = 'c" + client + "'";
         String script = order
             ? "BEGIN; CREATE pedido SET " + owner + ", numero = " + id + ", quando = time::now();"
@@ -350,7 +361,7 @@ public final class PilotLoad {
                 }
             } catch (InterruptedException stop) {
                 return;
-            } catch (IOException failed) {
+            } catch (IOException | RuntimeException failed) {
                 samples.println("falha_na_conferencia," + System.currentTimeMillis() + ",1");
             }
         }
@@ -402,7 +413,7 @@ public final class PilotLoad {
             }
             samples.println("perdidos," + at + "," + lost);
             samples.println("sem_par," + at + "," + orphans);
-        } catch (IOException failed) {
+        } catch (IOException | RuntimeException failed) {
             samples.println("falha_na_conferencia," + System.currentTimeMillis() + ",1");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -434,24 +445,46 @@ public final class PilotLoad {
         return passed;
     }
 
+    /** O veredito sobre os arquivos de uma rodada; {@code seconds} e {@code rate} dizem o que se esperava medir. */
+    static boolean verify(Map<String, String> options) throws IOException {
+        return new PilotLoad(options).check();
+    }
+
     private boolean check() throws IOException {
+        long seconds = number("seconds", 3600);
+        long rate = number("rate", 200);
         Map<String, Long> totals = new HashMap<>();
         Map<String, Integer> counts = new HashMap<>();
         for (String[] sample : csv("amostras.csv")) {
             totals.merge(sample[0], Long.parseLong(sample[2]), Long::sum);
             counts.merge(sample[0], 1, Integer::sum);
         }
-        boolean ok = verdict("nenhuma escrita confirmada perdida",
-            counts.containsKey("perdidos") && totals.get("perdidos") == 0,
-            totals.get("perdidos") + " perdidas em " + counts.get("perdidos") + " conferências");
-        ok &= verdict("nenhum pedido sem pagamento", counts.containsKey("sem_par") && totals.get("sem_par") == 0,
+        List<String[]> end = csv("fim.txt");
+        long ran = end.isEmpty() ? 0 : Long.parseLong(end.get(0)[0]);
+        boolean ok = verdict("rodada completa", ran >= seconds, ran + " s de " + seconds + " s");
+
+        long dataChecks = Math.max(1, seconds / number("snapshot-seconds", 480));
+        ok &= verdict("nenhuma escrita confirmada perdida",
+            counts.getOrDefault("perdidos", 0) >= dataChecks && totals.get("perdidos") == 0,
+            totals.get("perdidos") + " perdidas em " + counts.getOrDefault("perdidos", 0) + " conferências");
+        ok &= verdict("nenhum pedido sem pagamento",
+            counts.getOrDefault("sem_par", 0) >= dataChecks && totals.get("sem_par") == 0,
             String.valueOf(totals.get("sem_par")));
         ok &= verdict("conferências sem falha", !counts.containsKey("falha_na_conferencia"),
             counts.getOrDefault("falha_na_conferencia", 0) + " falhas");
-        ok &= verdict("vencidos somem em até 2 minutos", totals.getOrDefault("vencidos", 0L) == 0,
-            totals.getOrDefault("vencidos", 0L) + " encontrados além do prazo");
+        // uma amostra a cada 30 s, com folga para a duração das próprias consultas
+        ok &= verdict("vencidos somem em até 2 minutos",
+            counts.getOrDefault("vencidos", 0) >= seconds / 45 && totals.getOrDefault("vencidos", 0L) == 0,
+            totals.getOrDefault("vencidos", 0L) + " além do prazo em " + counts.getOrDefault("vencidos", 0)
+                + " amostras");
 
-        // assinaturas
+        List<String[]> writeLines = csv("escritas.csv");
+        long confirmed = writeLines.stream().filter(l -> !l[4].equals("0")).count();
+        ok &= verdict("carga aplicada", confirmed >= seconds * rate * 9 / 10,
+            confirmed + " confirmadas de " + seconds * rate + " previstas");
+
+        Map<String, String> owners = new HashMap<>();
+        csv("clientes.csv").forEach(l -> owners.put(l[0], l[1]));
         Map<Integer, List<long[]>> windowsByClient = new HashMap<>();
         long slowest = 0;
         int never = 0;
@@ -467,12 +500,37 @@ public final class PilotLoad {
             windowsByClient.computeIfAbsent(Integer.parseInt(window[0]), k -> new ArrayList<>())
                 .add(new long[] {closed, back});
         }
-        ok &= verdict("assinatura de volta em até 10 s", never == 0 && slowest <= 10_000,
-            "mais lenta " + slowest + " ms, " + never + " que não voltaram");
+        // o tempo conta da queda: cada assinante do shard derrubado tem de ter voltado em até 10 s
+        List<String[]> kills = csv("quedas.csv");
+        Set<String> killed = new HashSet<>();
+        int late = 0;
+        long afterKill = 0;
+        for (String[] kill : kills) {
+            long at = Long.parseLong(kill[1]);
+            killed.add(kill[0]);
+            for (int client = 0; client < SUBSCRIBED; client++) {
+                if (!kill[0].equals(owners.get(String.valueOf(client)))) {
+                    continue;
+                }
+                long back = windowsByClient.getOrDefault(client, List.of()).stream()
+                    .filter(w -> w[0] >= at - 2000 && w[0] <= at + 10_000)
+                    .mapToLong(w -> w[1]).max().orElse(Long.MAX_VALUE - 10_000);
+                if (back - at > 10_000) {
+                    late++;
+                } else {
+                    afterKill = Math.max(afterKill, back - at);
+                }
+            }
+        }
+        ok &= verdict("líder derrubado nos dois shards", killed.containsAll(List.of("s0", "s1")), killed.toString());
+        ok &= verdict("assinatura de volta em até 10 s", !kills.isEmpty() && late == 0 && never == 0
+                && slowest <= 10_000,
+            afterKill + " ms após a queda no pior caso, " + late + " atrasadas, " + never + " que não voltaram");
 
-        List<String[]> writeLines = csv("escritas.csv");
         List<Long> delays = new ArrayList<>();
+        Set<Integer> served = new HashSet<>();
         long missing = 0;
+        long excluded = 0;
         for (String[] line : writeLines) {
             int client = Integer.parseInt(line[2]);
             long sent = Long.parseLong(line[3]);
@@ -481,13 +539,15 @@ public final class PilotLoad {
             if (line[1].equals("1") || client >= SUBSCRIBED || acked == 0) {
                 continue;
             }
+            if (seen != 0) {
+                served.add(client);
+            }
             // a janela de falha vai de 5 s antes de a conexão cair até 1 s depois de assinar de novo
             boolean failure = windowsByClient.getOrDefault(client, List.of()).stream()
                 .anyMatch(w -> sent >= w[0] - 5000 && sent <= w[1] + 1000);
             if (failure) {
-                continue;
-            }
-            if (seen == 0) {
+                excluded++;
+            } else if (seen == 0) {
                 missing++;
             } else {
                 delays.add(seen - sent);
@@ -495,13 +555,16 @@ public final class PilotLoad {
         }
         Collections.sort(delays);
         long p99 = delays.isEmpty() ? -1 : delays.get((int) Math.min(delays.size() - 1L, delays.size() * 99L / 100));
+        ok &= verdict("toda assinatura recebeu avisos", served.size() == SUBSCRIBED,
+            served.size() + " de " + SUBSCRIBED);
         ok &= verdict("todos os avisos fora das janelas de falha", !delays.isEmpty() && missing == 0,
             missing + " faltando de " + (delays.size() + missing));
+        ok &= verdict("janelas de falha pequenas", excluded * 20 <= delays.size() + missing + excluded,
+            excluded + " avisos dentro das janelas");
         ok &= verdict("p99 dos avisos abaixo de 1 s", p99 >= 0 && p99 < 1000, p99 + " ms");
 
         firstWrites(writeLines);
         ok &= disk();
-        long confirmed = writeLines.stream().filter(l -> !l[4].equals("0")).count();
         System.out.println("PILOTO escritas enviadas " + writeLines.size() + ", confirmadas " + confirmed);
         return ok;
     }
@@ -524,8 +587,7 @@ public final class PilotLoad {
     private boolean disk() throws IOException {
         List<String[]> samples = csv("disco.csv");
         if (samples.isEmpty()) {
-            System.out.println("PILOTO disco: sem amostras");
-            return true;
+            return verdict("disco estável depois de 30 minutos", false, "sem amostras");
         }
         long start = samples.stream().mapToLong(s -> Long.parseLong(s[1])).min().orElse(0);
         Map<String, long[]> peaks = new LinkedHashMap<>();
@@ -537,8 +599,8 @@ public final class PilotLoad {
                 peak[half] = Math.max(peak[half], Long.parseLong(sample[2]));
             }
         }
-        boolean stable = !peaks.isEmpty() && peaks.values().stream()
-            .allMatch(p -> p[0] > 0 && p[1] <= p[0] * 1.2);
+        boolean stable = peaks.size() >= 3 && peaks.values().stream()
+            .allMatch(p -> p[0] > 0 && p[1] > 0 && p[1] <= p[0] * 1.2);
         StringBuilder measured = new StringBuilder();
         peaks.forEach((node, p) -> measured.append(node).append(' ').append(p[0]).append("->").append(p[1])
             .append(" KB; "));

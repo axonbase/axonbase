@@ -14,7 +14,8 @@
 #      e depois:  axon-pilot-gates/run.sh load run --gateway http://127.0.0.1:8080 --out out --user root --pass ...
 #   4. Aos 20 e 40 minutos, derrube o líder de s0 e o de s1:  axon-pilot-gates/run.sh kill s0
 #      (só age no nó que for líder; imprime "s0,<instante em ms>", que vai para out/quedas.csv).
-#   5. axon-pilot-gates/run.sh load check --out out   (sai com 1 se reprovar)
+#   Em cada nó, uma vez por minuto:  axon-pilot-gates/run.sh disk   (imprime "nó,<ms>,<KB>", para out/disco.csv).
+#   5. axon-pilot-gates/run.sh load check --out out   (sai com 1 se reprovar; sem quedas ou disco, reprova)
 #
 # JAVA_OPTS (padrão -Xmx3g) vale para todos os processos.
 set -euo pipefail
@@ -75,6 +76,8 @@ kill_leader() {
     if curl -fsS --max-time 2 "$(cat "$STATE/$shard.url")/ready" | grep -q '"LEADER"'; then
         echo "$shard,$(date +%s%3N)"
         kill -9 "$(cat "$STATE/$shard.pid")"
+    else
+        return 1
     fi
 }
 
@@ -84,6 +87,7 @@ case "$command" in
     bundle) bundle ;;
     node) node ;;
     kill) kill_leader "$1" ;;
+    disk) echo "$(hostname),$(date +%s%3N),$(du -sk "$STATE" | cut -f1)" ;;
     gateway)
         : "${AXON_SHARD_SECRET:?}" "${AXON_GATEWAY_SHARDS:?}"
         export AXON_GATEWAY_BIND="${AXON_GATEWAY_BIND:-0.0.0.0}" AXON_GATEWAY_EXPERIMENTAL=true
